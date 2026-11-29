@@ -6,6 +6,8 @@ Examples::
     corrforecast run configs/baseline_15min.yaml                      # all stages
     corrforecast run configs/denoised_qmle_tick.yaml --stages realized features
     corrforecast compare baseline_15min denoised_bmn_tick --target-run baseline_15min
+    corrforecast prepare-saf                                          # team data/ -> data/processed
+    corrforecast run configs/saf_wrds_15min.yaml
     corrforecast synthetic data/synthetic --end 2007-12-31            # demo inputs
 """
 
@@ -26,9 +28,7 @@ def _cmd_validate(args: argparse.Namespace) -> int:
     inputs = load_inputs(
         cfg.data, cfg.features.factor_characteristics, cfg.applications.equity_premium_controls
     )
-    reader = IntradayReader(
-        cfg.data.intraday, inputs.assets, cfg.data.session_open, cfg.data.session_close
-    )
+    reader = IntradayReader.from_config(cfg.data, inputs.assets)
     first = inputs.trading_days[: args.days]
     n = sum(len(f) for _, f in reader.iter_days(first))
     print(
@@ -78,6 +78,23 @@ def _cmd_compare(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_prepare_saf(args: argparse.Namespace) -> int:
+    from pathlib import Path
+
+    from corrforecast.data.adapters.saf_pull import prepare
+
+    paths = prepare(
+        Path(args.data_dir),
+        Path(args.taq_dir),
+        Path(args.out),
+        Path(args.segments),
+        membership=not args.no_membership,
+        characteristics=args.characteristics,
+    )
+    print("\n".join(f"{k}: {v}" for k, v in paths.items()))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(
         prog="corrforecast",
@@ -115,6 +132,31 @@ def main(argv: list[str] | None = None) -> int:
     )
     c.add_argument("--models", nargs="*", default=None)
     c.set_defaults(func=_cmd_compare)
+
+    ps = sub.add_parser(
+        "prepare-saf", help="build daily/monthly/market inputs from the team's data/ pulls"
+    )
+    ps.add_argument(
+        "--data-dir", default="data", help="repo data/ folder (crsp/, compustat/, ff/ ...)"
+    )
+    ps.add_argument(
+        "--taq-dir",
+        default="data/taq/wrds_15min/with_overnight",
+        help="intraday grid with ret_overnight_raw (WRDS TAQ or Databento output)",
+    )
+    ps.add_argument("--segments", default="data/universe/sp500_pit_identifiers_segments.csv")
+    ps.add_argument("--out", default="data/processed")
+    ps.add_argument(
+        "--characteristics",
+        default=None,
+        help="optional parquet/csv with month, asset_id and extra characteristic columns",
+    )
+    ps.add_argument(
+        "--no-membership",
+        action="store_true",
+        help="keep every day with intraday data, not only S&P 500 membership days",
+    )
+    ps.set_defaults(func=_cmd_prepare_saf)
 
     s = sub.add_parser("synthetic", help="write synthetic inputs that satisfy the data contract")
     s.add_argument("out")
