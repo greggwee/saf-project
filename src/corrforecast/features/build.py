@@ -23,6 +23,7 @@ Conventions (all configurable in ``FeatureConfig``):
 from __future__ import annotations
 
 import logging
+import warnings
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -44,13 +45,38 @@ from corrforecast.realized.store import DailyMatrixStore
 log = logging.getLogger(__name__)
 
 
+def _nanmean(x: np.ndarray, axis: int = 0) -> np.ndarray:
+    """``np.nanmean`` without the warning for stocks absent on every day (unbalanced panels)."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        return np.nanmean(x, axis=axis)
+
+
 @dataclass
 class MonthInputs:
     """Low-frequency cross-sectional information at month-end t, aligned to the universe."""
 
-    L: np.ndarray
+    chars: pd.DataFrame
     sectors: np.ndarray
     mktcap: np.ndarray
+    no_rank: tuple[str, ...] = ("beta",)
+    add_intercept: bool = False
+
+    def factor_cov(self, cov: np.ndarray) -> np.ndarray:
+        """Factor-driven covariance (eq. A.2) over the assets with data this month.
+
+        Assets without a finite variance (not in the panel this month) are excluded *before*
+        the rank transform and the projection, so they neither receive nor contaminate
+        features; their rows/columns are NaN.
+        """
+        active = np.isfinite(np.diagonal(cov))
+        out = np.full_like(cov, np.nan)
+        if active.sum() < 2:
+            return out
+        L = loading_matrix(self.chars[active], self.no_rank, self.add_intercept)
+        sub = np.ix_(active, active)
+        out[sub] = factor_projection(np.nan_to_num(cov[sub]), L)
+        return out
 
 
 def month_inputs(
@@ -61,10 +87,15 @@ def month_inputs(
     last = (
         hist.sort_values("month").groupby("asset_id").tail(1).set_index("asset_id").reindex(assets)
     )
-    chars = last[list(fcfg.factor_characteristics)]
-    L = loading_matrix(chars, fcfg.characteristics_no_rank, fcfg.factor_add_intercept)
+    chars = last[list(fcfg.factor_characteristics)].reset_index(drop=True)
     sectors = last[fcfg.sector_column].astype(str).fillna("NA").to_numpy()
-    return MonthInputs(L=L, sectors=sectors, mktcap=last["mktcap"].to_numpy(dtype=float))
+    return MonthInputs(
+        chars=chars,
+        sectors=sectors,
+        mktcap=last["mktcap"].to_numpy(dtype=float),
+        no_rank=tuple(fcfg.characteristics_no_rank),
+        add_intercept=fcfg.factor_add_intercept,
+    )
 
 
 def monthly_matrices(
@@ -93,13 +124,13 @@ def monthly_matrices(
             if fcfg.monthly_window == "calendar"
             else slice(max(0, end - 20), end + 1),
         }
-        c = {h: np.nanmean(cov[s], axis=0) for h, s in win.items()}
-        n = {h: np.nanmean(semi[s], axis=0) for h, s in win.items()}
+        c = {h: _nanmean(cov[s], axis=0) for h, s in win.items()}
+        n = {h: _nanmean(semi[s], axis=0) for h, s in win.items()}
         out: dict[str, np.ndarray] = {}
         for h in names.HAR_HORIZONS:
             out[f"RC_{h}"] = cov_to_corr(c[h], clip)
             out[f"RC_{h}_neg"] = cov_to_corr(n[h], clip)
-            out[f"FRC_{h}"] = cov_to_corr(factor_projection(c[h], mi.L), clip)
+            out[f"FRC_{h}"] = cov_to_corr(mi.factor_cov(c[h]), clip)
         # most recent day first; one NaN-cleaned copy reused for all centers of mass
         lagged_c = np.nan_to_num(cov[end - W + 1 : end + 1][::-1])
         lagged_s = np.nan_to_num(semi[end - W + 1 : end + 1][::-1])
@@ -162,8 +193,10 @@ def build_features(cfg: RunConfig, inputs: InputData, store: DailyMatrixStore) -
     month_list: list[pd.Timestamp] = []
 
     for year in store.years():
-        d, c = store.load("cov", pd.Timestamp(year, 1, 1), pd.Timestamp(year, 12, 31))
-        _, s = store.load("semicov", pd.Timestamp(year, 1, 1), pd.Timestamp(year, 12, 31))
+        d, c = store.load("cov", pd.Timestamp(year, 1, 1), pd.Timestamp(year, 12, 31), np.float32)
+        _, s = store.load(
+            "semicov", pd.Timestamp(year, 1, 1), pd.Timestamp(year, 12, 31), np.float32
+        )
         buf_dates = buf_dates.append(d)
         buf_c = np.concatenate([buf_c, c.astype(np.float32)])
         buf_s = np.concatenate([buf_s, s.astype(np.float32)])
@@ -179,7 +212,7 @@ def build_features(cfg: RunConfig, inputs: InputData, store: DailyMatrixStore) -
             res = monthly_matrices(buf_c, buf_s, pos, end, fcfg, mi)
             # realized monthly correlation is needed as a target even when features are incomplete
             with np.errstate(invalid="ignore"):
-                cov_m = np.nanmean(buf_c[pos], axis=0).astype(np.float64)
+                cov_m = _nanmean(buf_c[pos], axis=0).astype(np.float64)
             rc_m = cov_to_corr(cov_m, fcfg.clip_to_unit)
             month_list.append(month)
             monthly_store["cov_m"].append(cov_m)
@@ -187,14 +220,14 @@ def build_features(cfg: RunConfig, inputs: InputData, store: DailyMatrixStore) -
             dg = np.diagonal(cov_m)
             last = np.diagonal(buf_c[end]).astype(np.float64)
             wk = np.diagonal(
-                np.nanmean(buf_c[max(0, end - fcfg.weekly_days + 1) : end + 1], axis=0)
+                _nanmean(buf_c[max(0, end - fcfg.weekly_days + 1) : end + 1], axis=0)
             ).astype(np.float64)
             monthly_store["rv_d"].append(last)
             monthly_store["rv_w"].append(wk)
             monthly_store["rv_m"].append(dg.copy())
             if pending is not None:
                 _pm, pf = pending
-                pf["target"] = rc_m[iu, ju].astype(np.float32)
+                pf["target"] = rc_m[pf["i"].to_numpy(), pf["j"].to_numpy()].astype(np.float32)
                 writer.add(pf)
                 pending = None
             if res is None:
@@ -208,6 +241,11 @@ def build_features(cfg: RunConfig, inputs: InputData, store: DailyMatrixStore) -
             frame["cap_i"] = mi.mktcap[iu]
             frame["cap_j"] = mi.mktcap[ju]
             frame["same_sector"] = mi.sectors[iu] == mi.sectors[ju]
+            # unbalanced panels: keep only pairs whose two stocks have every feature this month
+            complete = frame[list(names.ALL_FEATURES)].notna().all(axis=1)
+            frame = frame[complete].reset_index(drop=True)
+            if frame.empty:
+                continue
             pending = (month, frame)
         writer.flush(before_year=year)
     if pending is not None:  # last month: no realized target yet

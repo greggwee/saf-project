@@ -24,6 +24,22 @@ def prediction_matrices(
     return out
 
 
+def active_by_month(preds: pd.DataFrame) -> dict[pd.Timestamp, np.ndarray]:
+    """``{origin month: sorted asset indices with at least one predicted pair}``.
+
+    In an unbalanced (point-in-time) panel only these stocks are in the cross-section that month.
+    """
+    out = {}
+    for month, g in preds.groupby("month"):
+        out[pd.Timestamp(month)] = np.union1d(g["i"].to_numpy(), g["j"].to_numpy())
+    return out
+
+
+def tradable(active: np.ndarray, realized_next: np.ndarray) -> np.ndarray:
+    """Active stocks that also have a finite realized variance next month."""
+    return active[np.isfinite(np.diagonal(realized_next)[active])]
+
+
 def panel_matrix(
     monthly: pd.DataFrame, value: str, months: pd.DatetimeIndex, assets: np.ndarray
 ) -> pd.DataFrame:

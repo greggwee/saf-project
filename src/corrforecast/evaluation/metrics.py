@@ -24,8 +24,14 @@ def value_weights(df: pd.DataFrame, winsor_q: float = 0.90) -> pd.Series:
     )
     caps = caps.drop_duplicates(["month", "a"])
     cap_q = caps.groupby("month")["cap"].quantile(winsor_q)
-    ci = np.minimum(df["cap_i"].to_numpy(), df["month"].map(cap_q).to_numpy())
-    cj = np.minimum(df["cap_j"].to_numpy(), df["month"].map(cap_q).to_numpy())
+    cap_med = caps.groupby("month")["cap"].median()
+    med = df["month"].map(cap_med).to_numpy()  # a missing cap gets the month's median
+    ci = np.minimum(
+        np.where(np.isnan(df["cap_i"]), med, df["cap_i"]), df["month"].map(cap_q).to_numpy()
+    )
+    cj = np.minimum(
+        np.where(np.isnan(df["cap_j"]), med, df["cap_j"]), df["month"].map(cap_q).to_numpy()
+    )
     w = pd.Series(ci * cj, index=df.index)
     return w / w.groupby(df["month"]).transform("sum")
 

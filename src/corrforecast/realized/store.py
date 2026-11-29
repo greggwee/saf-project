@@ -73,9 +73,16 @@ class DailyMatrixStore:
         return pd.DatetimeIndex(np.concatenate(parts)) if parts else pd.DatetimeIndex([])
 
     def load(
-        self, kind: str, start: pd.Timestamp | None = None, end: pd.Timestamp | None = None
+        self,
+        kind: str,
+        start: pd.Timestamp | None = None,
+        end: pd.Timestamp | None = None,
+        dtype: type = np.float64,
     ) -> tuple[pd.DatetimeIndex, np.ndarray]:
-        """Load ``(dates, array[n_days, N, N])`` for ``start <= date <= end`` (float64)."""
+        """Load ``(dates, array[n_days, N, N])`` for ``start <= date <= end``.
+
+        Pass ``dtype=np.float32`` for large universes (the on-disk precision) to halve memory.
+        """
         ys = [
             y
             for y in self.years()
@@ -91,7 +98,7 @@ class DailyMatrixStore:
             if end is not None:
                 keep &= d <= end
             ds_.append(d[keep])
-            arrs.append(np.asarray(a[keep], dtype=np.float64))
+            arrs.append(np.asarray(a[keep], dtype=dtype))
         if not arrs:
             n = len(self.assets)
             return pd.DatetimeIndex([]), np.empty((0, n, n))

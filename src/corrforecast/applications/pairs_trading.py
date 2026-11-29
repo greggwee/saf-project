@@ -15,10 +15,13 @@ Long the top RetDiff quintile, short the bottom, hold over month t+1.
 
 from __future__ import annotations
 
+import warnings
+
 import numpy as np
 import pandas as pd
 
 from corrforecast.applications.common import (
+    active_by_month,
     capped_value_weights,
     newey_west_tstat,
     panel_matrix,
@@ -43,8 +46,13 @@ def pair_signals(
     rf: pd.Series,
     acfg: ApplicationsConfig,
     months: list[pd.Timestamp],
+    active: dict[pd.Timestamp, np.ndarray] | None = None,
 ) -> dict[pd.Timestamp, dict[str, np.ndarray]]:
-    """Partners, historical correlation, RetDiff for each origin month."""
+    """Partners, historical correlation, RetDiff for each origin month.
+
+    With ``active`` (point-in-time panel), only stocks in the cross-section at t are signals or
+    partners; other rows get NaN signals.
+    """
     assets = mm.assets
     N = len(assets)
     ret_m = panel_matrix(monthly, "ret", mm.months, assets)
@@ -57,17 +65,28 @@ def pair_signals(
         ti = mm.index(t)
         if ti < L:
             continue
-        H = np.nanmean(mm.rc_m[ti - L : ti], axis=0)
+        with np.errstate(invalid="ignore"), warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)  # all-NaN pairs (never co-listed)
+            H = np.nanmean(mm.rc_m[ti - L : ti], axis=0)
+        is_active = np.ones(N, dtype=bool)
+        if active is not None:
+            is_active[:] = False
+            is_active[active.get(t, np.empty(0, dtype=int))] = True
+        H[:, ~is_active] = -np.inf
         np.fill_diagonal(H, -np.inf)
         partners = np.argsort(-np.nan_to_num(H, nan=-np.inf), axis=1)[:, :k]
-        rch = np.take_along_axis(H, partners, axis=1).mean(1)
+        hp = np.take_along_axis(H, partners, axis=1)
+        hp[~np.isfinite(hp)] = np.nan
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            rch = np.nanmean(hp, axis=1)
         r_t = ret_m.loc[t].to_numpy(dtype=float)
         pret = np.nanmean(r_t[partners], axis=1)
         lo = (t - pd.offsets.MonthEnd(L)).to_period("M")
         hi = (t - pd.offsets.MonthEnd(1)).to_period("M")
         win = dret[(dper >= lo) & (dper <= hi)].to_numpy(dtype=float)
         beta = np.full(N, np.nan)
-        for i in range(N):
+        for i in np.flatnonzero(is_active):
             x = np.nanmean(win[:, partners[i]], axis=1)
             y = win[:, i]
             ok = np.isfinite(x) & np.isfinite(y)
@@ -77,7 +96,7 @@ def pair_signals(
         out[t] = {
             "partners": partners,
             "rc_hist": rch,
-            "retdiff": beta * (pret - rft) - (r_t - rft),
+            "retdiff": np.where(is_active, beta * (pret - rft) - (r_t - rft), np.nan),
             "beta": beta,
         }
     return out
@@ -94,7 +113,7 @@ def run_pairs_trading(
     assets = mm.assets
     rf = market.set_index("month")["rf"] if market is not None else pd.Series(dtype=float)
     months = sorted(pd.to_datetime(preds["month"].unique()))
-    sig = pair_signals(mm, daily, monthly, rf, acfg, months)
+    sig = pair_signals(mm, daily, monthly, rf, acfg, months, active_by_month(preds))
     pm = {m: prediction_matrices(preds, m, len(assets)) for m in acfg.models}
     ret_m = panel_matrix(monthly, "ret", mm.months, assets)
     cap_m = panel_matrix(monthly, "mktcap", mm.months, assets)

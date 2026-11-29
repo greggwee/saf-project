@@ -11,10 +11,12 @@ import numpy as np
 import pandas as pd
 
 from corrforecast.applications.common import (
+    active_by_month,
     har_variance_forecasts,
     newey_west_tstat,
     panel_matrix,
     prediction_matrices,
+    tradable,
     utility_gain,
 )
 from corrforecast.config import ApplicationsConfig
@@ -53,19 +55,22 @@ def run_risk_targeting(
     rv_hat, pm = _forecast_covs(preds, mm, acfg)
     chars = [c for c in acfg.long_short_characteristics if c in monthly.columns]
     cm = {c: panel_matrix(monthly, c, mm.months, mm.assets) for c in chars}
+    active = active_by_month(preds)
     rows = []
     for t, rv in rv_hat.items():
         t1 = mm.index(t) + 1
-        if t1 >= len(mm.months):
+        if t1 >= len(mm.months) or t not in active:
             continue
-        realized = mm.cov_m[t1]
+        a = tradable(active[t], mm.cov_m[t1])
+        sub = np.ix_(a, a)
+        realized = mm.cov_m[t1][sub]
         for c in chars:
-            w = long_short_weights(cm[c].loc[t].to_numpy(dtype=float), acfg.long_short_quantiles)
+            w = long_short_weights(cm[c].loc[t].to_numpy(dtype=float)[a], acfg.long_short_quantiles)
             den = w @ realized @ w
             for m in acfg.models:
                 if t not in pm[m]:
                     continue
-                fc = corr_to_cov(np.nan_to_num(pm[m][t], nan=0.0), rv)
+                fc = corr_to_cov(np.nan_to_num(pm[m][t][sub], nan=0.0), rv[a])
                 rows.append(
                     {"month": mm.months[t1], "strategy": c, "model": m, "ratio": (w @ fc @ w) / den}
                 )
@@ -108,19 +113,23 @@ def run_gmv(
     ret_m = panel_matrix(monthly, "ret", mm.months, mm.assets)
     cap_m = panel_matrix(monthly, "mktcap", mm.months, mm.assets)
     rf = market.set_index("month")["rf"] if market is not None else pd.Series(dtype=float)
+    active = active_by_month(preds)
     rows = []
     for t, rv in rv_hat.items():
         t1 = mm.index(t) + 1
-        if t1 >= len(mm.months):
+        if t1 >= len(mm.months) or t not in active:
             continue
-        r_next = np.nan_to_num(ret_m.iloc[t1].to_numpy(dtype=float))
-        realized = mm.cov_m[t1]
-        caps = np.nan_to_num(cap_m.loc[t].to_numpy(dtype=float))
+        a = tradable(active[t], mm.cov_m[t1])
+        sub = np.ix_(a, a)
+        # delisting returns are not in the monthly panel: a missing month-(t+1) return counts as 0
+        r_next = np.nan_to_num(ret_m.iloc[t1].to_numpy(dtype=float)[a])
+        realized = mm.cov_m[t1][sub]
+        caps = np.nan_to_num(cap_m.loc[t].to_numpy(dtype=float)[a])
         mvec = caps / caps.sum() if caps.sum() > 0 else np.full(len(caps), 1 / len(caps))
         for m in acfg.models:
             if t not in pm[m]:
                 continue
-            fc = corr_to_cov(nearest_correlation_psd(pm[m][t]), rv)  # convexity correction
+            fc = corr_to_cov(nearest_correlation_psd(pm[m][t][sub]), rv[a])  # convexity correction
             for kind, mv in (("GMV", None), ("BetaNeutralGMV", mvec)):
                 w = gmv_weights(fc, mv)
                 rows.append(
