@@ -110,9 +110,7 @@ def compute_daily_matrices(
             "annualization": cfg.realized.annualization,
         },
     )
-    reader = IntradayReader(
-        cfg.data.intraday, inputs.assets, cfg.data.session_open, cfg.data.session_close
-    )
+    reader = IntradayReader.from_config(cfg.data, inputs.assets)
     on = overnight_matrix(inputs) if cfg.realized.include_overnight else None
     worker = _Worker(cfg)
     days = inputs.trading_days

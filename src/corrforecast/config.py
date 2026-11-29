@@ -45,6 +45,11 @@ class DataConfig(_Strict):
     session_open: str = "09:30"
     session_close: str = "16:00"
     universe_rule: Literal["balanced", "all"] = "balanced"
+    # "balanced" keeps assets present on at least this share of trading days (1.0 = every day).
+    balanced_min_coverage: float = Field(default=1.0, gt=0.0, le=1.0)
+    # Map contract column -> source column for the intraday files, e.g. the saf TAQ grid:
+    # {asset_id: permno, timestamp: grid_time, price: mid}. Rows with a null price are dropped.
+    intraday_columns: dict[str, str] = Field(default_factory=dict)
 
 
 class EstimatorConfig(_Strict):
