@@ -1,6 +1,8 @@
+.env
+.venv/
 __pycache__/
 *.py[cod]
-.venv/
+*.egg-info/
 .pytest_cache/
 .ruff_cache/
 .mypy_cache/
@@ -8,10 +10,27 @@ __pycache__/
 htmlcov/
 dist/
 build/
-*.egg-info/
-# Data and pipeline outputs are never committed
-data/
+
+HANDOFF.md
+modal_run_*.csv
+
+# Pulled data (WRDS / Databento licences): only data/universe/ and data/scripts/ are committed.
+data/crsp/
+data/compustat/
+data/ff/
+data/fred/
+data/taq/
+data/meta/
+
+# Derived inputs for the corrforecast pipeline and synthetic demo data (regenerable)
+data/processed/
+data/synthetic/
+
+# Pipeline outputs (regenerable from configs/)
 artifacts/
-*.parquet
-*.npy
-*.npz
+
+# Old default output locations (before data/ was split by source)
+mid15m/
+wrds_raw/
+data_wrds_15min/
+data/processed_databento/
