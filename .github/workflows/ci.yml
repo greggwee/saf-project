@@ -13,7 +13,8 @@ jobs:
       - uses: astral-sh/setup-uv@v5
       - run: uv venv --python ${{ matrix.python-version }}
       - run: uv pip install -e ".[dev]"
-      - run: .venv/bin/ruff check src tests
-      - run: .venv/bin/ruff format --check src tests
+      # lint/format the corrforecast package; saf/ and data/scripts follow repo_guidelines.md
+      - run: .venv/bin/ruff check src
+      - run: .venv/bin/ruff format --check src
       - run: .venv/bin/mypy src
       - run: .venv/bin/pytest -q

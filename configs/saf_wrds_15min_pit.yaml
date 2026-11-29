@@ -1,0 +1,7 @@
+# Point-in-time S&P 500 universe (unbalanced panel, BLT §6.3): every stock while it is an index
+# member (~505 per month, 901 PERMNOs over 2008-2026). Pairs enter and leave with membership.
+# Memory/disk: daily N x N matrices with N ~ 900 are ~3 MB/day in float32 (~30 GB for the sample).
+extends: saf_wrds_15min.yaml
+name: saf_wrds_15min_pit
+data:
+  universe_rule: all

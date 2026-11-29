@@ -1,0 +1,11 @@
+# Same as saf_wrds_15min.yaml on the Databento EQUS.MINI alternative (one parquet per PERMNO):
+#   python data/scripts/fetch_sp500_pit_15m.py      -> data/taq/databento_mid15m
+#   corrforecast prepare-saf --taq-dir data/taq/databento_mid15m --out data/processed_databento
+# Set data.start/end and the test years to the span the Databento pull actually covers.
+extends: saf_wrds_15min.yaml
+name: saf_databento_15min
+data:
+  intraday: data/taq/databento_mid15m
+  daily: data/processed_databento/daily.parquet
+  monthly: data/processed_databento/monthly.parquet
+  market: data/processed_databento/market.parquet

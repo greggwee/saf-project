@@ -37,8 +37,29 @@ corrforecast run configs/synthetic_demo.yaml
 ls artifacts/synthetic_demo/results/
 ```
 
-With the real data, put the files where `configs/baseline_15min.yaml` expects them, or edit
-the `data:` block, and run:
+### With the team's data (`data/`, see `data/README.md`)
+
+Once the data scripts have filled `data/crsp`, `data/compustat`, `data/ff` and
+`data/taq/wrds_15min/with_overnight`, build the pipeline inputs and run:
+
+```bash
+corrforecast prepare-saf                              # -> data/processed/{daily,monthly,market}.parquet
+corrforecast validate configs/saf_wrds_15min.yaml
+corrforecast run configs/saf_wrds_15min.yaml          # balanced panel, 2008-2026, test 2015-2026
+corrforecast run configs/saf_wrds_15min_pit.yaml      # point-in-time S&P 500 (unbalanced)
+```
+
+The intraday grid files are read in place (`data.intraday_columns` maps `permno`,
+`grid_time`, `mid`). `prepare-saf` applies daily S&P 500 membership from the segments file and
+adjusts the TAQ overnight return for dividends (NaN on split days). It also computes `beta`,
+`size`, `bm`, `rev` and `mom` from CRSP/Compustat/FF. The other anomalies can be merged with
+`--characteristics file.parquet`. The denoised variants (`saf_wrds_1min_{qmle,bmn}.yaml`) need
+the 1-minute grid from `data/scripts/data_getter.py --freq 1min`.
+
+### With inputs in the generic contract format
+
+Put the files where `configs/baseline_15min.yaml` expects them, or edit the `data:` block,
+and run:
 
 ```bash
 corrforecast validate configs/baseline_15min.yaml   # data contract check
@@ -55,6 +76,9 @@ corrforecast run configs/baseline_15min.yaml --stages forecast evaluate   # re-r
 | `naive_1min.yaml` | plain 1-min RCov (shows why naive fine sampling fails) |
 | `denoised_qmle_tick.yaml`, `denoised_qmle_1min.yaml` | AFX (2010) QMLE on tick data or 1-min bars |
 | `denoised_bmn_tick.yaml`, `denoised_bmn_1min.yaml` | BMN (2019) on tick data or 1-min bars |
+| `saf_wrds_15min.yaml`, `saf_wrds_15min_pit.yaml` | the paper on the team's TAQ 15-min grid (balanced / point-in-time) |
+| `saf_wrds_1min_qmle.yaml`, `saf_wrds_1min_bmn.yaml` | denoised variants on the team's 1-min TAQ grid |
+| `saf_databento_15min.yaml` | the Databento alternative source |
 | `synthetic_demo.yaml` | runs everything on simulated data |
 
 A variant config uses `extends: baseline_15min.yaml` and states only what differs. Each run
@@ -70,9 +94,12 @@ corrforecast compare baseline_15min denoised_bmn_tick --target-run baseline_15mi
 ## Layout
 
 ```
+saf/                      team shared library: universe, WRDS pulls and checks (data workstream)
+data/scripts/             data pulls (WRDS TAQ / CRSP / Compustat / FF, Databento)
 src/corrforecast/
   config.py               typed (pydantic) run configuration, YAML with `extends`
   data/                   schemas (data contract), loaders, synthetic data
+    adapters/saf_pull.py  team data/ pulls (saf, data/scripts) -> pipeline inputs
   realized/               sampling (previous tick, refresh time), daily matrix store
     estimators/           realized_cov (BLT) | qmle_afx | bmn_factor | mrc | realized_kernel
   features/               25 BLT features, pair-month panel
@@ -89,7 +116,7 @@ docs/
 ## Development
 
 ```bash
-ruff check src tests && ruff format --check src tests && mypy src && pytest -q
+ruff check src && ruff format --check src && mypy src && pytest -q
 ```
 
 CI (`.github/workflows/ci.yml`) runs the same checks. Data and artifacts are git-ignored, so

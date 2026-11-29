@@ -1,5 +1,13 @@
 # Data contract (inputs delivered by the data team)
 
+> **Using the team's `data/` folder?** You don't need to produce these files by hand.
+> `corrforecast prepare-saf` builds the daily, monthly and market tables from the pulls in
+> `data/crsp`, `data/compustat`, `data/ff` and the TAQ grid
+> (`src/corrforecast/data/adapters/saf_pull.py`). The intraday grid is read in place through
+> `data.intraday_columns: {asset_id: permno, timestamp: grid_time, price: mid}`. Only
+> characteristics beyond `beta, size, bm, rev, mom` must still be delivered, as a file with
+> `month, asset_id, <columns>` passed with `--characteristics`.
+
 The pipeline **does not clean data**. It reads already-cleaned files and checks them against
 the schemas in `src/corrforecast/data/schemas.py`. Every violation found is reported in one
 error message, so you can fix everything at once. Check a delivery with:
