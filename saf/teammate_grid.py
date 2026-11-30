@@ -140,17 +140,23 @@ def map_permno(t, symmap, seg_map):
                 how="left")
     by_ticker = seg_map[seg_map.set_index(["date", "permno"]).index
                         .isin(symmap.set_index(["date", "permno"]).index)]
+    expected_ticker_days = by_ticker[["date", "nb_ticker"]].drop_duplicates()
     by_ticker = by_ticker.drop_duplicates(["date", "nb_ticker"], keep=False)
     b = a[a["permno"].isna()].drop(columns="permno").merge(
         by_ticker.rename(columns={"nb_ticker": "ticker"}), on=["date", "ticker"], how="left")
     hit_a = a.dropna(subset=["permno"]).assign(how="symbol")
     hit_b = b.dropna(subset=["permno"]).assign(how="ticker")
     miss = b[b["permno"].isna()]
+    # unmapped rows whose ticker belongs to a PERMNO expected that day (true misses; else the
+    # ticker is outside the universe that day, e.g. before index entry or after exit)
+    miss_expected = miss.merge(expected_ticker_days, left_on=["date", "ticker"],
+                               right_on=["date", "nb_ticker"], how="inner")
     m = pd.concat([hit_a, hit_b], ignore_index=True)
     m["permno"] = m["permno"].astype("int64")
     n = len(m)
     m = m.drop_duplicates(["permno", "grid_time"], keep="first")
     stats = {"rows_by_symbol": len(hit_a), "rows_by_ticker": len(hit_b), "rows_unmapped": len(miss),
+             "rows_unmapped_expected": len(miss_expected),
              "tickers_unmapped": sorted(miss["ticker"].unique().tolist()),
              "permno_conflicts": n - len(m)}
     return m.reset_index(drop=True), stats

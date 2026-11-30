@@ -75,6 +75,7 @@ def test_map_permno_symbol_then_ticker():
     m, st = map_permno(t, symmap, seg_map)
     assert dict(zip(m["ticker"], m["permno"])) == {"AAA": 1, "BRK.B": 2}
     assert (st["rows_by_symbol"], st["rows_by_ticker"], st["rows_unmapped"]) == (1, 1, 1)
+    assert st["rows_unmapped_expected"] == 0
     assert st["tickers_unmapped"] == ["ZZZ"]
 
 

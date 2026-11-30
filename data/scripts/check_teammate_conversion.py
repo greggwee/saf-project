@@ -103,6 +103,10 @@ def main():
            f"\n## 2. Days below cov {args.cov_min} or open {args.open_min}\n",
            f"{len(low)} day(s).\n", md(pd.DataFrame(low)),
            "\n## 3. Unmapped tickers\n",
+           "The teammate kept a ticker for the whole month; the 2018+ rule keeps a PERMNO only on days "
+           "its segment is valid. Unmapped rows on days where the ticker's PERMNO *is* expected "
+           f"(true misses): {int(num('rows_unmapped_expected').sum())}; all other unmapped rows fall "
+           "outside the PERMNO's segment (before index entry, after exit, or after a ticker change).\n",
            md(conv.loc[conv["tickers_unmapped"] != "", ["month", "tickers_unmapped"]]),
            "\n## 4. Sessions missing vs NYSE calendar\n",
            md(conv.loc[conv["sessions_missing"] != "", ["month", "sessions_missing"]]),
