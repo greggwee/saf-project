@@ -110,7 +110,7 @@ src/corrforecast/
 docs/
   data_contract.md        what the data team delivers (read this first)
   methodology.md          paper equation → code map; choices where the paper is silent
-  denoising.md            the two noise-robust estimators and how to compare variants
+  denoising_spec.md       denoising step: inputs/outputs, QMLE and BMN, granularity rules (source of truth)
 ```
 
 ## Development
