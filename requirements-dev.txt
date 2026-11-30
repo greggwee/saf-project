@@ -1,0 +1,7 @@
+# Everything a team member needs locally: runtime pins + the saf package (editable) + tools.
+#   pip install -r requirements-dev.txt
+-r requirements.txt
+-e .
+pytest>=8
+modal>=1.0,<2            # data/scripts/modal_app.py
+databento>=0.89,<1       # data/scripts/fetch_sp500_pit_15m.py (alternative TAQ source)

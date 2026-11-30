@@ -41,10 +41,8 @@ MONTH_TIMEOUT = 3 * 3600          # mesuré : ~130 s/jour -> ~45 min/mois ; marg
 here = Path(__file__).parent
 image = (
     modal.Image.debian_slim(python_version="3.11")
-    # Versions figées : wrds 3.3.0 exige pandas >=2.2,<2.3 (pandas plus récent -> erreur
-    # "'Connection' object has no attribute 'cursor'"). Combinaison vérifiée avec pip.
-    .pip_install("wrds==3.3.0", "pandas==2.2.3", "pandas_market_calendars==5.5.0",
-                 "sqlalchemy>=2,<2.1", "numpy<2.3", "pyarrow")
+    # Same pinned versions as local installs (wrds 3.3.0 needs pandas >=2.2,<2.3): see requirements.txt.
+    .pip_install_from_requirements(str(here.parents[1] / "requirements.txt"))
     .add_local_file(here / "data_getter.py", "/root/data_getter.py")
     .add_local_dir(here.parents[1] / "saf", "/root/saf")   # shared library (saf.universe, ...)
     .add_local_file(here.parent / "universe" / SEGMENTS, f"/root/{SEGMENTS}")

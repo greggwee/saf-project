@@ -2,7 +2,7 @@
 
 One folder per data source. Pulled data is **gitignored** (WRDS and Databento licences: do not share
 outside the team); only `scripts/` and `universe/` are committed. Every script defaults to these
-folders, so run them from the repo root without path arguments (after `pip install -e ".[dev]"`).
+folders, so run them from the repo root without path arguments (after `pip install -r requirements-dev.txt`).
 
 | Folder | Contents | Produced by | Committed |
 |---|---|---|---|

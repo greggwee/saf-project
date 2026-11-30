@@ -7,7 +7,8 @@ name = "saf"
 version = "0.1.0"
 description = "Shared library for the SAF project: S&P 500 point-in-time intraday returns"
 requires-python = ">=3.10"
-dependencies = ["numpy", "pandas>=2.2", "pyarrow"]
+# Kept in line with requirements.txt (exact pins live there; wrds needs pandas <2.3).
+dependencies = ["numpy>=1.26,<2.3", "pandas>=2.2,<2.3", "pyarrow>=15"]
 
 [project.optional-dependencies]
 dev = ["pytest"]
