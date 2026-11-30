@@ -12,7 +12,7 @@ folders, so run them from the repo root without path arguments (after `pip insta
 | `compustat/` | `comp_*.parquet`: `funda`, `fundq`, GICS history (`co_hgic`) | `scripts/pull_wrds.py` | no |
 | `ff/` | `ff_factors_daily.parquet`, `ff_factors_monthly.parquet` | `scripts/pull_wrds.py` | no |
 | `fred/` | `gnp_deflator.csv` (GNPDEF, quarterly) for `oscore` | `scripts/pull_wrds.py` | no |
-| `taq/` | `wrds_15min/`: TAQ NBBO midquotes on the 15-min grid, one parquet per month; `databento_mid15m/`: Databento alternative, one parquet per PERMNO | `scripts/data_getter.py` (`modal_app.py` on Modal), `scripts/fetch_sp500_pit_15m.py` | no |
+| `taq/` | `wrds_15min/`: TAQ NBBO midquotes on the 15-min grid, one parquet per month, same schema 2008-2026 (2008-2017 converted from the teammate's grid, `map_source = "teammate"`; reports `CONVERT_REPORT.md`, `CONVERT_REPORT_CHECKS.md`); `wrds_opens/`: 09:30 opens only, 2008-2017; `databento_mid15m/`: Databento alternative, one parquet per PERMNO | `scripts/data_getter.py` (`modal_app.py` on Modal), `scripts/convert_teammate.py` + `scripts/check_teammate_conversion.py`, `scripts/fetch_sp500_pit_15m.py` | no |
 | `meta/` | `manifest.csv` (exact SQL, rows, time per file), `_schemas.txt`, `README.md` (pull summary), `CHECKS.md` + `checks_monthly.csv` | `scripts/pull_wrds.py` | no |
 
 ## Rebuild
@@ -22,6 +22,12 @@ python data/scripts/pull_wrds.py --wrds-user USER                 # CRSP, Compus
 python data/scripts/pull_wrds.py --checks-only                    # re-run the checks, no WRDS needed
 python data/scripts/data_getter.py --start 2008-01 --end 2026-06 --wrds-user USER   # TAQ 15-min grid
 modal run data/scripts/modal_app.py --start 2008-01 --end 2026-06                    # same, on Modal
+
+# 2008-2017 from the teammate's grid (2008_2017.parquet, starts 09:45): 09:30 opens, then convert
+modal run data/scripts/modal_app.py --opens --spawn --start 2008-01 --end 2017-12    # -> volume /data_wrds_opens
+modal volume get taq-15m /data_wrds_opens data/taq/ && mv data/taq/data_wrds_opens data/taq/wrds_opens
+python data/scripts/convert_teammate.py --in path/to/2008_2017.parquet              # ~10 min -> data/taq/wrds_15min/
+python data/scripts/check_teammate_conversion.py                                    # -> CONVERT_REPORT_CHECKS.md
 ```
 
 Credentials come from `WRDS_PASSWORD` or `~/.pgpass` (never a prompt); Databento from
