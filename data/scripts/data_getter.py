@@ -19,6 +19,9 @@ Usage
   python data_getter.py --start 2016-06 --end 2016-06 --wrds-user ethan099
   # run complet, détaché de la session SSH
   nohup python data_getter.py --start 2008-01 --end 2026-06 --wrds-user ethan099 > run.log 2>&1 &
+  # ouvertures 09:30 seules (ex. 2008-2017), après un test d'une séance
+  python data_getter.py --opens --test-day 2012-06-15 --wrds-user lf2883
+  python data_getter.py --opens --start 2008-01 --end 2017-12 --wrds-user lf2883   # -> data/taq/wrds_opens/
   # rendements overnight (après téléchargement ; ne nécessite pas WRDS)
   python data_getter.py --overnight-only --crsp-dsf-dir crsp_dsf_v2
 """
@@ -201,6 +204,125 @@ def get_nbbo_day(date, symmap_day, freq=FREQ, market_close="16:00:00"):
                           res[is_open].drop(columns="bucket_end").copy(), freq, market_close)
 
 
+# ---------------------------------------------------------------- mode ouvertures seules
+OPENS_SUBDIR = "wrds_opens"            # under data/taq/ (local); the Modal volume uses its own name
+
+
+def _open_query(table, roots):
+    """Première NBBO valide de [09:30, 09:30 + OPEN_WINDOW) par symbole : une ligne par symbole.
+    Ne lit que les premières minutes de la table (stockage colonnaire WRDS)."""
+    q = f"""
+        SELECT DISTINCT ON (sym_root, sym_suffix)
+               sym_root, sym_suffix, time_m AS quote_time,
+               best_bid::float8 AS bid, best_ask::float8 AS ask
+        FROM {table}
+        WHERE sym_root IN %(roots)s
+          AND time_m >= '09:30:00' AND time_m < %(open_end)s
+          AND best_bid > 0 AND best_ask >= best_bid
+        ORDER BY sym_root, sym_suffix, time_m ASC
+    """
+    return q, {"roots": roots,
+               "open_end": str(pd.Timedelta("09:30:00") + pd.Timedelta(OPEN_WINDOW))[-8:]}
+
+
+def get_open_day(date, symmap_day):
+    """Point 09:30 d'une séance, même règle que build_day_grid, clé PERMNO."""
+    date = pd.Timestamp(date).normalize()
+    table = f"taqm_{date.year}.complete_nbbo_{date:%Y%m%d}"
+    roots_all = sorted(symmap_day["sym_root"].unique())
+    parts = []
+    for i in range(0, len(roots_all), BATCH_SIZE):
+        q, params = _open_query(table, tuple(roots_all[i:i + BATCH_SIZE]))
+        parts.append(sql(q, params=params))
+    o = pd.concat(parts, ignore_index=True)
+    o["sym_root"] = o["sym_root"].str.strip()
+    o["sym_suffix"] = o["sym_suffix"].fillna("").str.strip()
+    sm = symmap_day[["permno", "sym_root", "sym_suffix", "map_source"]]
+    out = sm.merge(o, on=["sym_root", "sym_suffix"], how="left")      # PERMNO sans ouverture -> NaN
+    out["date"] = date
+    out["grid_time"] = (date + pd.Timedelta("09:30:00")).tz_localize("America/New_York")
+    qt = pd.to_timedelta(out["quote_time"].astype(str), errors="coerce")
+    out["quote_time"] = (date + qt).dt.tz_localize("America/New_York")
+    out[["bid", "ask"]] = out[["bid", "ask"]].astype(float)
+    out["stale_sec"] = (out["grid_time"] - out["quote_time"]).dt.total_seconds()   # <= 0
+    out["mid"] = (out["bid"] + out["ask"]) / 2
+    out["spread"] = out["ask"] - out["bid"]
+    return out
+
+
+def download_opens(df, start, end, out_dir):
+    """Ouvertures 09:30 seules, un parquet par mois (reprenable). Même univers et même
+    correspondance PERMNO -> symbole que download()."""
+    import pandas_market_calendars as mcal
+    nyse = mcal.get_calendar("NYSE")
+    failed = {}
+    for month in pd.period_range(start, end, freq="M"):
+        month_str = str(month)
+        filepath = out_dir / f"{month_str}.parquet"
+        if filepath.exists():
+            continue
+        t0 = time.time()
+        try:
+            universe = get_monthly_universe(df, month_str)
+            schedule = nyse.schedule(start_date=month.start_time.date(), end_date=month.end_time.date())
+            days = pd.DatetimeIndex(schedule.index).normalize()
+            symmap = get_symbol_map(month_str, universe, days)
+            parts, coverage = [], []
+            for d in days:
+                sm = symmap[symmap["date"] == d]
+                t_day = time.time()
+                try:
+                    o = get_open_day(d, sm)
+                except Exception as e:
+                    failed[str(d.date())] = str(e)[:200]
+                    log.error("ouverture %s : %s", d.date(), e)
+                    continue
+                got = int(o["mid"].notna().sum())
+                log.info("  ouverture %s : %d/%d PERMNO, %.1fs", d.date(), got, len(sm), time.time() - t_day)
+                coverage.append((d.date(), len(sm), got))
+                parts.append(o)
+            if not parts:
+                raise ValueError("aucune séance récupérée")
+            out = pd.concat(parts, ignore_index=True)
+            tmp = filepath.with_suffix(".tmp.parquet")
+            out.to_parquet(tmp, index=False, compression="snappy")
+            tmp.replace(filepath)
+            pd.DataFrame(coverage, columns=["date", "permno_expected", "permno_with_open"]) \
+              .to_csv(out_dir / f"{month_str}_coverage.csv", index=False)
+            log.info("%s ouvertures : %d séances, %.0fs", month_str, len(parts), time.time() - t0)
+        except Exception as e:
+            failed[month_str] = str(e)[:200]
+            log.error("mois %s : %s", month_str, e)
+    if failed:
+        ff = out_dir / f"failed_{start}_{end}.csv"
+        pd.Series(failed, name="error").to_csv(ff, index_label="period")
+        log.warning("%d échecs -> %s", len(failed), ff)
+    return failed
+
+
+def test_day(df, day, opens):
+    """Chronomètre une seule séance (ouvertures seules ou grille complète) ; n'écrit rien."""
+    import pandas_market_calendars as mcal
+    d = pd.Timestamp(day).normalize()
+    sched = mcal.get_calendar("NYSE").schedule(start_date=d.date(), end_date=d.date())
+    if sched.empty:
+        sys.exit(f"{d.date()} n'est pas une séance NYSE")
+    universe = get_monthly_universe(df, d.strftime("%Y-%m"))
+    sm = get_symbol_map(d.strftime("%Y-%m"), universe, pd.DatetimeIndex([d]))
+    t0 = time.time()
+    if opens:
+        out = get_open_day(d, sm)
+        got = int(out["mid"].notna().sum())
+    else:
+        close = sched["market_close"].iloc[0].tz_convert("America/New_York").strftime("%H:%M:%S")
+        out = get_nbbo_day(d, sm, FREQ, close)
+        got = out.dropna(subset=["mid"])["permno"].nunique()
+    dt_ = time.time() - t0
+    log.info("TEST %s (%s) : %d/%d PERMNO, %.1fs -> ~%.1f h pour 2 520 séances sur 1 conteneur",
+             d.date(), "ouvertures" if opens else "grille complète", got, len(sm), dt_, dt_ * 2520 / 3600)
+    return out
+
+
 # ---------------------------------------------------------------- overnight
 # 7. Rendement overnight (clôture 16:00/13:00 de la veille -> 09:30), mois par mois en
 #    reportant la dernière clôture d'un mois sur l'autre. Brut : NON ajusté des splits/dividendes.
@@ -347,10 +469,13 @@ def main():
     a.add_argument("--check", action="store_true")
     a.add_argument("--overnight-only", action="store_true")
     a.add_argument("--no-overnight", action="store_true")
+    a.add_argument("--opens", action="store_true",
+                   help="ouvertures 09:30 seules -> data_wrds_opens/ (pas d'overnight)")
+    a.add_argument("--test-day", default=None, help="YYYY-MM-DD : chronomètre une séance, n'écrit rien")
     args = a.parse_args()
 
     FREQ, BATCH_SIZE, CRSP_DSF_DIR = args.freq, args.batch_size, args.crsp_dsf_dir
-    out_dir = Path(args.out or DATA_DIR / "taq" / f"wrds_{FREQ}")
+    out_dir = Path(args.out or DATA_DIR / "taq" / (OPENS_SUBDIR if args.opens else f"wrds_{FREQ}"))
     out_dir.mkdir(parents=True, exist_ok=True)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s",
                         handlers=[logging.StreamHandler(), logging.FileHandler(out_dir / "data_getter.log")])
@@ -369,7 +494,14 @@ def main():
         check()
         return
     df = load_segments(args.segments)
-    log.info("%d segments, %d PERMNO ; %s -> %s", len(df), df["permno"].nunique(), args.start, args.end)
+    if args.test_day:
+        test_day(df, args.test_day, args.opens)
+        return
+    log.info("%d segments, %d PERMNO ; %s -> %s%s", len(df), df["permno"].nunique(), args.start, args.end,
+             " (ouvertures seules)" if args.opens else "")
+    if args.opens:
+        download_opens(df, args.start, args.end, out_dir)
+        return
     download(df, args.start, args.end, out_dir)
     if not args.no_overnight:
         overnight(out_dir)
