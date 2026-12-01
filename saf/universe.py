@@ -25,6 +25,12 @@ SYMBOL_OVERRIDES = {
 
 _EXCEL_EPOCH = "1899-12-30"
 
+# Non-main share classes traded under a 5-letter Nasdaq class ticker. TAQ stores them as root +
+# 5th-letter suffix (CMCS A, GOOG L, ...), which neither the CRSP-TAQ link nor the CRSP fallback
+# maps, so they never had quotes. Team decision: drop these segments from the universe (the
+# PERMNO keeps its other segments, e.g. 90319 as GOOG before 2014-04-03).
+EXCLUDED_TRADING_SYMBOLS = frozenset({"CMCSA", "CMCSK", "GOOGL", "DISCA", "DISCK"})
+
 
 # ---------------------------------------------------------------- segments
 def load_segments(path):
@@ -67,7 +73,31 @@ def get_monthly_universe(seg, month):
     start, end = month.start_time.normalize(), month.end_time.normalize()
     mask = ((seg["valid_from"] <= end) & (seg["valid_to"] >= start)
             & (seg["member_from"] <= end) & (seg["member_to"] >= start))
-    return seg.loc[mask].copy()
+    return seg.loc[mask & ~is_excluded(seg)].copy()
+
+
+def is_excluded(seg):
+    """Boolean mask of segments dropped from the universe (:data:`EXCLUDED_TRADING_SYMBOLS`)."""
+    return seg["crsp_tradingsymbol"].fillna("").str.strip().isin(EXCLUDED_TRADING_SYMBOLS)
+
+
+def excluded_permno_days(seg, days):
+    """[permno, date] pairs of ``days`` covered by an excluded segment (valid_from..valid_to)."""
+    ex = seg[is_excluded(seg)]
+    days = pd.DatetimeIndex(days).normalize()
+    rows = [(int(r.permno), d) for r in ex.itertuples() for d in days if r.valid_from <= d <= r.valid_to]
+    return pd.DataFrame(rows, columns=["permno", "date"]).drop_duplicates().reset_index(drop=True)
+
+
+def drop_excluded(df, seg):
+    """Rows of ``df`` (with permno, date) not on an excluded (permno, date); returns (kept, n_dropped)."""
+    days = pd.to_datetime(df["date"]).dt.normalize()
+    ex = excluded_permno_days(seg, days.unique())
+    if ex.empty:
+        return df, 0
+    hit = pd.MultiIndex.from_arrays([df["permno"].astype("int64"), days]).isin(
+        pd.MultiIndex.from_frame(ex))
+    return df[~hit], int(hit.sum())
 
 
 # ---------------------------------------------------------------- symbols

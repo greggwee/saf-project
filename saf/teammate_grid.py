@@ -31,7 +31,7 @@ import numpy as np
 import pandas as pd
 
 from saf.grid import COVERAGE_COLUMNS, SESSION_OPEN, TZ, finalize_raw, sessions_grid
-from saf.universe import get_monthly_universe
+from saf.universe import drop_excluded, get_monthly_universe
 
 log = logging.getLogger(__name__)
 
@@ -229,11 +229,11 @@ def convert_month(month, teammate, opens, seg, sessions):
     t, stats = normalize_teammate(teammate)
     seg_map = segment_symmap(seg, month, days)
     if opens is not None and len(opens):
-        symmap = opens_symmap(opens)
+        symmap, stats["permno_days_excluded"] = drop_excluded(opens_symmap(opens), seg)
         o_days = set(symmap["date"])
         stats["opens_days_missing"] = [str(d.date()) for d in days if d not in o_days]
-        o = opens.assign(date=pd.to_datetime(opens["date"]).dt.normalize(),
-                         permno=opens["permno"].astype("int64"))[QUOTE_COLUMNS]
+        o = drop_excluded(opens.assign(date=pd.to_datetime(opens["date"]).dt.normalize(),
+                                       permno=opens["permno"].astype("int64")), seg)[0][QUOTE_COLUMNS]
     else:
         symmap, o = None, None
         stats["opens_days_missing"] = [str(d.date()) for d in days]
