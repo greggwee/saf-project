@@ -36,6 +36,7 @@ from corrforecast.realized.estimators.base import CovEstimator, DailyEstimate, r
 from corrforecast.realized.psd import nearest_correlation_psd
 from corrforecast.realized.sampling import (
     DayObservations,
+    detect_granularity,
     previous_tick,
     refresh_times,
     synchronized_returns,
@@ -68,7 +69,9 @@ def qmle_batch(
     -------
     v, w, converged:
         Per-return efficient variance ``sigma^2 Delta``, noise variance ``a^2``, convergence flags.
-        Integrated variance is ``n * v``.
+        Integrated variance is ``n * v``. The noise variance is constrained to ``w >= 0``: when
+        the boundary ``w = 0`` (then ``v = mean z_k^2``, so ``n v`` is the realized variance)
+        fits at least as well as the interior optimum, it is returned with ``w`` exactly 0.
     """
     z2 = np.atleast_2d(np.asarray(z2, dtype=float))
     m, n_max = z2.shape
@@ -130,7 +133,14 @@ def qmle_batch(
         )
         converged[idx[done]] = True
         active[idx[done]] = False
-    return np.exp(theta[:, 0]), np.exp(theta[:, 1]), converged
+    v, w = np.exp(theta[:, 0]), np.exp(theta[:, 1])
+    # boundary w = 0: the profile likelihood has v0 = mean(z^2), nll0 = n/2 (log v0 + 1)
+    v0 = np.maximum(s.sum(1) / cnt, 1e-300)
+    f0 = 0.5 * cnt * (np.log(v0) + 1.0)
+    at_bound = f0 <= f + 1e-12 * np.abs(f)
+    v[at_bound], w[at_bound] = v0[at_bound], 0.0
+    converged[at_bound] = True
+    return v, w, converged
 
 
 def nll_rows(th: np.ndarray, c: np.ndarray, s: np.ndarray, mask: np.ndarray) -> np.ndarray:
@@ -157,15 +167,24 @@ def _pad(rows: list[np.ndarray]) -> tuple[np.ndarray, np.ndarray]:
 def polarized_correlation(
     z_i: np.ndarray, z_j: np.ndarray, n: np.ndarray | int, iv_i: np.ndarray, iv_j: np.ndarray
 ) -> np.ndarray:
-    """Polarisation on variance-normalised DST coefficients (rows are pairs)."""
+    """Polarisation on variance-normalised DST coefficients (rows are pairs).
+
+    Pairs where either integrated variance is not positive get NaN.
+    """
     n_arr = np.broadcast_to(np.asarray(n), (z_i.shape[0],))
+    ok = (iv_i > 0) & (iv_j > 0)
+    out = np.full(z_i.shape[0], np.nan)
+    if not ok.any():
+        return out
+    z_i, z_j, n_arr, iv_i, iv_j = z_i[ok], z_j[ok], n_arr[ok], iv_i[ok], iv_j[ok]
     si = np.sqrt(iv_i / n_arr)[:, None]  # per-return std so the normalised series has unit-ish IV/n
     sj = np.sqrt(iv_j / n_arr)[:, None]
     a, b = z_i / si, z_j / sj
     v, _, _ = qmle_batch(np.vstack([(a + b) ** 2, (a - b) ** 2]), np.concatenate([n_arr, n_arr]))
     m = z_i.shape[0]
     vp, vm = v[:m] * n_arr, v[m:] * n_arr  # integrated variances of the normalised sum/difference
-    return np.clip((vp - vm) / (4.0 * n_arr), -1.0, 1.0)
+    out[ok] = np.clip((vp - vm) / (4.0 * n_arr), -1.0, 1.0)
+    return out
 
 
 @register
@@ -208,50 +227,74 @@ class QMLEAitSahaliaFanXiu(CovEstimator):
             int(chunk),
         )
 
-    def _own_variances(self, obs: DayObservations, valid: np.ndarray) -> np.ndarray:
-        iv = np.full(obs.n_assets, np.nan)
+    @staticmethod
+    def _fit_series(series: list[np.ndarray]) -> tuple[np.ndarray, ...]:
+        """Univariate QMLE of return series: ``(IV, noise variance a^2, n, RV)`` per series."""
+        zs, n = _pad([dst_coefficients(y) for y in series])
+        v, w, _ = qmle_batch(zs**2, n)
+        rv = np.array([float(np.sum(y**2)) for y in series])
+        return n * v, w, n.astype(float), rv
+
+    def _own_fit(self, obs: DayObservations, valid: np.ndarray) -> tuple[np.ndarray, ...]:
+        """Univariate QMLE on each valid asset's own observations (NaN elsewhere)."""
+        out = tuple(np.full(obs.n_assets, np.nan) for _ in range(4))
         idx = [i for i in np.flatnonzero(valid) if len(obs.logp[i]) >= 3]
-        if not idx:
-            return iv
-        zs, n = _pad([dst_coefficients(np.diff(obs.logp[i])) for i in idx])
-        v, _, _ = qmle_batch(zs**2, n)
-        iv[idx] = n * v
-        return iv
+        if idx:
+            for arr, val in zip(
+                out, self._fit_series([np.diff(obs.logp[i]) for i in idx]), strict=True
+            ):
+                arr[idx] = val
+        return out
 
     def estimate(self, obs: DayObservations) -> DailyEstimate:
         N = obs.n_assets
-        valid = obs.n_obs() >= max(self.min_obs, 3)
+        min_obs = max(self.min_obs, 3)
+        valid = obs.n_obs() >= min_obs
         corr = np.full((N, N), np.nan)
         np.fill_diagonal(corr, 1.0)
-        diag: dict[str, object] = {}
+        diag: dict[str, object] = {"granularity_s": detect_granularity(obs)}
         if self.sync == "pairwise_refresh":
-            iv = self._own_variances(obs, valid)
-            self._pairwise(obs, valid, corr)
+            iv, noise, n_ret, rv = self._own_fit(obs, valid)
+            self._pairwise(obs, valid & (iv > 0), corr)
         else:
-            r, valid = synchronized_returns(
-                obs, "refresh" if self.sync == "refresh" else self.sync, self.min_obs
-            )
+            r, valid = synchronized_returns(obs, self.sync, min_obs)
             n = r.shape[0]
-            diag["n_returns"] = n
             if n < 3:
                 return DailyEstimate(cov=np.full((N, N), np.nan), diagnostics=diag)
-            z = dst_coefficients(r)  # (n, N)
-            v, _, _ = qmle_batch((z**2).T, n)
-            iv_sync = n * v
-            iv = self._own_variances(obs, valid) if self.variance_source == "own" else iv_sync
             vi = np.flatnonzero(valid)
+            z = dst_coefficients(r[:, vi])  # (n, p)
+            v, w, _ = qmle_batch((z**2).T, n)
+            iv_sync = n * v
+            if self.variance_source == "own":
+                iv, noise, n_ret, rv = self._own_fit(obs, valid)
+            else:
+                iv, noise, n_ret, rv = (np.full(N, np.nan) for _ in range(4))
+                iv[vi], noise[vi], n_ret[vi], rv[vi] = iv_sync, w, n, np.sum(r[:, vi] ** 2, 0)
             ii, jj = np.triu_indices(len(vi), 1)
             for lo in range(0, len(ii), self.chunk):
-                a, b = vi[ii[lo : lo + self.chunk]], vi[jj[lo : lo + self.chunk]]
+                a, b = ii[lo : lo + self.chunk], jj[lo : lo + self.chunk]
                 rho = polarized_correlation(z[:, a].T, z[:, b].T, n, iv_sync[a], iv_sync[b])
-                corr[a, b] = corr[b, a] = rho
+                corr[vi[a], vi[b]] = corr[vi[b], vi[a]] = rho
+        valid &= np.isfinite(iv) & (iv > 0)
         corr[~valid, :] = np.nan
         corr[:, ~valid] = np.nan
-        if self.psd and valid.sum() > 1:
-            sub = np.ix_(valid, valid)
-            corr[sub] = nearest_correlation_psd(corr[sub])
-        sd = np.sqrt(np.where(iv > 0, iv, np.nan))
+        sub = np.ix_(valid, valid)
+        is_psd = True
+        if valid.sum() > 1:
+            is_psd = bool(np.linalg.eigvalsh(np.nan_to_num(corr[sub])).min() >= -1e-10)
+            if self.psd:
+                corr[sub] = nearest_correlation_psd(corr[sub])
+        sd = np.sqrt(np.where(valid, iv, np.nan))
         cov = corr * np.outer(sd, sd)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            share = np.where(rv > 0, 2.0 * n_ret * noise / rv, np.nan)
+        diag.update(
+            n_returns=n_ret,
+            noise_var=noise,
+            noise_share=share,
+            at_boundary=np.where(np.isfinite(noise), noise == 0.0, np.nan),
+            psd=is_psd,
+        )
         return DailyEstimate(cov=cov, diagnostics=diag)
 
     def _pairwise(self, obs: DayObservations, valid: np.ndarray, corr: np.ndarray) -> None:

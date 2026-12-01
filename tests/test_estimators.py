@@ -11,6 +11,7 @@ from corrforecast.realized.estimators.bmn import bai_ng_n_factors, bmn_covarianc
 from corrforecast.realized.estimators.preaveraging import mrc, preaverage_weights, prv
 from corrforecast.realized.estimators.qmle import (
     dst_coefficients,
+    polarized_correlation,
     qmle_batch,
     qmle_integrated_variance,
 )
@@ -194,3 +195,62 @@ def test_estimators_mark_missing_assets_nan() -> None:
             .cov
         )
         assert np.all(np.isnan(cov[3])) and np.all(np.isfinite(cov[:3, :3])), name
+
+
+def _grid_day(rng, n_assets: int = 30, freq: str = "15min", noise: float = 0.0):
+    """One day of factor-driven log prices on a calendar grid (optionally with noise)."""
+    day = pd.Timestamp("2020-01-02")
+    ts = pd.date_range(day + pd.Timedelta("09:30:00"), day + pd.Timedelta("16:00:00"), freq=freq)
+    n = len(ts) - 1
+    f = rng.normal(0, 1e-3, size=(n, 2))
+    b = rng.uniform(0.5, 1.5, size=(n_assets, 2))
+    x = np.vstack([np.zeros(n_assets), np.cumsum(f @ b.T + rng.normal(0, 1e-3, (n, n_assets)), 0)])
+    x = x + noise * rng.normal(size=x.shape)
+    fr = pd.DataFrame(
+        {
+            "asset_id": np.repeat(np.arange(n_assets), len(ts)),
+            "timestamp": np.tile(ts, n_assets),
+            "price": np.exp(x.T.ravel()),
+        }
+    )
+    return DayObservations.from_frame(day, fr, np.arange(n_assets))
+
+
+def test_qmle_boundary_gives_realized_variance(rng) -> None:
+    y = rng.normal(scale=1e-3, size=(200, 26))  # no noise: most series hit w = 0
+    v, w, ok = qmle_batch((dst_coefficients(y.T) ** 2).T, 26)
+    at = w == 0
+    assert ok.all() and at.mean() > 0.3  # about half of i.i.d. series
+    np.testing.assert_allclose(26 * v[at], np.sum(y[at] ** 2, axis=1), rtol=1e-12)
+
+
+def test_qmle_on_a_grid_is_close_to_rcov_without_noise(rng) -> None:
+    obs = _grid_day(rng)  # 15-min grid: n = 26, noise hard to identify (spec: a check only)
+    q = build_estimator("qmle_afx", {}).estimate(obs)
+    rc = build_estimator("realized_cov", {"sampling": "15min"}).estimate(obs).cov
+    d = q.diagnostics
+    assert set(d) >= {"n_returns", "granularity_s", "noise_var", "noise_share", "at_boundary", "psd"}
+    assert d["granularity_s"] == 900 and np.all(d["n_returns"] == 26)
+    at = d["at_boundary"] == 1
+    assert at.any() and np.all(d["noise_share"][at] == 0)
+    np.testing.assert_allclose(np.diag(q.cov)[at], np.diag(rc)[at], rtol=1e-10)
+    iu = np.triu_indices(30, 1)
+    obs = _grid_day(rng, freq="1min")  # n = 390: close to RCov when there is no noise
+    q = build_estimator("qmle_afx", {}).estimate(obs).cov
+    rc = build_estimator("realized_cov", {"sampling": "1min"}).estimate(obs).cov
+    assert np.mean(np.abs(cov_to_corr(q)[iu] - cov_to_corr(rc)[iu])) < 0.04
+
+
+def test_polarization_at_the_boundary_is_realized_correlation(rng) -> None:
+    n, m = 26, 400
+    f = rng.normal(size=(m, n))
+    yi, yj = f + rng.normal(size=(m, n)), f + rng.normal(size=(m, n))
+    zi, zj = (dst_coefficients(yi.T).T, dst_coefficients(yj.T).T)
+    rvi, rvj = (yi**2).sum(1), (yj**2).sum(1)
+    rho = polarized_correlation(zi, zj, n, rvi, rvj)
+    a, b = zi / np.sqrt(rvi / n)[:, None], zj / np.sqrt(rvj / n)[:, None]
+    _, w, _ = qmle_batch(np.vstack([(a + b) ** 2, (a - b) ** 2]), n)
+    both = (w[:m] == 0) & (w[m:] == 0)
+    assert both.mean() > 0.1
+    rc = (yi * yj).sum(1) / np.sqrt(rvi * rvj)
+    np.testing.assert_allclose(rho[both], rc[both], rtol=1e-10)

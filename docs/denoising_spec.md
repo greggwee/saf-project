@@ -129,7 +129,7 @@ Downstream code reads only `cov` and `semicov`. Correlation = cov_ij / √(cov_i
 | `granularity_s` | all | detected input spacing, in seconds |
 | `noise_var` | qmle_afx | noise variance a² per stock |
 | `noise_share` | qmle_afx | 2·n·a² / RV per stock |
-| `at_boundary` | qmle_afx | noise estimate hit its lower bound |
+| `at_boundary` | qmle_afx | noise estimate is exactly 0 (the bound w ≥ 0 binds, so IV = RV) |
 | `psd` | qmle_afx | matrix was PSD before projection |
 | `n_factors` | bmn_factor | K used that day |
 | `k_n` | bmn_factor | pre-averaging window (1 = off) |
@@ -180,7 +180,9 @@ The three problems:
    IV = n·v̂
    ```
 
-   Start from the regression of z_k² on (1, c_k). Solve with batched Fisher scoring.
+   Start from the regression of z_k² on (1, c_k). Solve with batched Fisher scoring. If the
+   boundary w = 0 fits at least as well (there v̂ = mean z_k², so IV = RV exactly), use it and
+   flag `at_boundary`.
 
 2. **Synchronise** each pair. On a grid, use the grid. On raw quotes, use refresh times: a
    sampling point when both stocks have quoted since the previous point; each stock's price
@@ -203,7 +205,10 @@ The three problems:
 **By granularity:**
 
 - **15‑min (n = 26):** noise is negligible and hard to identify, so the result is ≈ RCov at
-  best. Use it as a check.
+  best. Use it as a check. When i, j and both scaled sums/differences sit at the boundary,
+  ρ_AB equals the realized correlation exactly; otherwise the polarisation adds noise (on
+  simulated noise-free days the median |ρ − realized ρ| is about 0.03, the 90th percentile
+  about 0.2) and the matrix is usually not PSD.
 - **1‑min and raw quotes:** the intended use.
 - **Optional extension:** estimate a² per stock over a month, then v per day with a² fixed.
 
