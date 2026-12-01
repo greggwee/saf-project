@@ -28,6 +28,10 @@ modal run data/scripts/modal_app.py --opens --spawn --start 2008-01 --end 2017-1
 modal volume get taq-15m /data_wrds_opens data/taq/ && mv data/taq/data_wrds_opens data/taq/wrds_opens
 python data/scripts/convert_teammate.py --in path/to/2008_2017.parquet              # ~10 min -> data/taq/wrds_15min/
 python data/scripts/check_teammate_conversion.py                                    # -> CONVERT_REPORT_CHECKS.md
+
+# overnight returns over the whole 2008-2026 panel -> data/taq/wrds_15min/with_overnight/ (~2 min, no WRDS)
+# split days masked with data/crsp/crsp_dsf_v2_*.parquet (from pull_wrds.py)
+python data/scripts/data_getter.py --overnight-only
 ```
 
 Credentials come from `WRDS_PASSWORD` or `~/.pgpass` (never a prompt); Databento from
