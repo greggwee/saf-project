@@ -228,7 +228,8 @@ def annual_vars(funda, gnp):
     Lags are the same gvkey's previous fiscal year (NaN when fyear is not consecutive). Columns:
     ceq, ib (for bm / ep at tau), acc, agr, gpf, inta, noa, nsi, oscore, chcsho, currat, hire,
     sgr, dpm (change in ib/sale, industry-adjusted at tau into chpmia), invest, sic2, and the
-    expected-growth regressors (logq needs ME, added later): cop, droe, ia, ia_next.
+    expected-growth regressors (logq needs ME, added later): cop, droe, and the outcome
+    d1ia = ia_next - ia (one-year-ahead change in investment-to-assets, Hou et al. 2021).
     """
     a = funda.sort_values(["gvkey", "fyear", "datadate"]).drop_duplicates(["gvkey", "fyear"], keep="last")
     a = a[a["fyear"].notna()].reset_index(drop=True)
@@ -278,6 +279,7 @@ def annual_vars(funda, gnp):
     # expected growth regressors (Hou, Mo, Xue & Zhang 2021, simplified: see module docstring)
     out["ia"] = out["agr"]
     out["ia_next"] = out.groupby("gvkey")["ia"].shift(-1).where(_consec_k(a, -1))
+    out["d1ia"] = out["ia_next"] - out["ia"]
     out["avail_next"] = out.groupby("gvkey")["datadate"].shift(-1) + pd.DateOffset(months=FUNDA_LAG_MONTHS)
     out["cop"] = (v["ib"] + z(v["dp"])) / v["at"]
     roe = v["ib"] / lag(v["ceq"]).where(lag(v["ceq"]) > 0)
@@ -321,20 +323,21 @@ def asof_by_gvkey(table, gvkeys, tau, max_age_months):
 
 # ============================================================================== expected growth
 def eg_coefficients(ann, tau, years=10):
-    """Fama-MacBeth average of yearly cross-sectional OLS of ia_next on [1, logq, cop, droe],
+    """Fama-MacBeth average of yearly cross-sectional OLS of d1ia (change in investment-to-assets
+    over the next fiscal year) on [1, logq, cop, droe],
     over the last ``years`` fiscal years whose outcome is usable at tau. Regressors and outcome
     are winsorized at 1/99% per year. Returns the coefficient vector (4,) or None."""
     tau = pd.Timestamp(tau)
     cols = ["logq", "cop", "droe"]
     t = ann[(ann["avail_next"] <= tau) & (ann["datadate"] >= tau - pd.DateOffset(years=years + 1))]
-    t = t.dropna(subset=cols + ["ia_next"])
+    t = t.dropna(subset=cols + ["d1ia"])
     coefs = []
     for _, y in t.groupby("fyear"):
         if len(y) < 100:
             continue
-        Z = y[cols + ["ia_next"]].apply(lambda s: s.clip(s.quantile(0.01), s.quantile(0.99)))
+        Z = y[cols + ["d1ia"]].apply(lambda s: s.clip(s.quantile(0.01), s.quantile(0.99)))
         X = np.c_[np.ones(len(Z)), Z[cols].to_numpy()]
-        coefs.append(np.linalg.lstsq(X, Z["ia_next"].to_numpy(), rcond=None)[0])
+        coefs.append(np.linalg.lstsq(X, Z["d1ia"].to_numpy(), rcond=None)[0])
     return np.mean(coefs, axis=0) if coefs else None
 
 
