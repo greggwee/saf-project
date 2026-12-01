@@ -74,3 +74,41 @@ def daily_abs_ret(df):
     """Per date: cross-sectional mean of |ret_15m| and of the relative spread (spread / mid)."""
     x = df.assign(abs_ret=df["ret_15m"].abs(), rel_spread=df["spread"] / df["mid"])
     return x.groupby("date")[["abs_ret", "rel_spread"]].mean().reset_index()
+
+
+def missing_nbbo_tables(days, tables):
+    """Session dates without a WRDS ``taqm_YYYY.complete_nbbo_YYYYMMDD`` table.
+
+    ``days``: iterable of dates; ``tables``: iterable of "schema.table" names. Returns the sorted
+    list of missing dates as "YYYY-MM-DD".
+    """
+    have = {t.split(".")[-1] for t in tables}
+    return sorted(f"{pd.Timestamp(d):%Y-%m-%d}" for d in days
+                  if f"complete_nbbo_{pd.Timestamp(d):%Y%m%d}" not in have)
+
+
+def compare_mids(converted, rebuilt, tol=1e-9):
+    """Compare two raw frames of the same day on (permno, grid_time).
+
+    Returns ``(summary, diff)``: summary = dict of counts (rows in both, both NaN, identical mids,
+    only one side NaN, different mids); diff = the rows whose mid differs or is NaN on one side
+    only, with both mids and quote times.
+    """
+    k = ["permno", "grid_time"]
+    cols = ["mid", "quote_time", "bid", "ask"]
+    m = converted[k + cols].merge(rebuilt[k + cols], on=k, how="outer",
+                                  suffixes=("_conv", "_wrds"), indicator=True)
+    both = m["_merge"] == "both"
+    a, b = m["mid_conv"], m["mid_wrds"]
+    nan_a, nan_b = a.isna(), b.isna()
+    same = both & ((nan_a & nan_b) | ((a - b).abs() <= tol))
+    one_nan = both & (nan_a != nan_b)
+    differ = both & ~nan_a & ~nan_b & ((a - b).abs() > tol)
+    summary = {"rows_converted_only": int((m["_merge"] == "left_only").sum()),
+               "rows_wrds_only": int((m["_merge"] == "right_only").sum()),
+               "rows_both": int(both.sum()), "identical": int(same.sum()),
+               "both_nan": int((both & nan_a & nan_b).sum()),
+               "nan_converted_only": int((one_nan & nan_a).sum()),
+               "nan_wrds_only": int((one_nan & nan_b).sum()), "different_mid": int(differ.sum())}
+    diff = m[one_nan | differ].drop(columns="_merge").sort_values(k).reset_index(drop=True)
+    return summary, diff
