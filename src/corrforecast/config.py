@@ -122,7 +122,8 @@ def load_config(
 
     A config may start with ``extends: <other.yaml>`` (resolved relative to the file); the
     parent is loaded first and this file is deep-merged on top, so variants only state
-    what differs from their parent.  ``overrides`` is deep-merged last.
+    what differs from their parent.  ``overrides`` is deep-merged last.  A block naming a
+    different estimator (``name``) replaces the parent's block, params included.
     """
     raw = _read_with_extends(Path(path))
     if overrides:
@@ -143,10 +144,17 @@ def _read_with_extends(path: Path, _seen: tuple[Path, ...] = ()) -> dict[str, An
 
 
 def _deep_merge(base: dict[str, Any], upd: dict[str, Any]) -> dict[str, Any]:
+    """Merge ``upd`` into ``base``; nested dicts merge unless ``upd`` names a different ``name``
+    (e.g. another estimator, whose params must not inherit the parent estimator's)."""
     out = dict(base)
     for k, v in upd.items():
-        if isinstance(v, dict) and isinstance(out.get(k), dict):
-            out[k] = _deep_merge(out[k], v)
+        old = out.get(k)
+        if (
+            isinstance(v, dict)
+            and isinstance(old, dict)
+            and v.get("name", old.get("name")) == old.get("name")
+        ):
+            out[k] = _deep_merge(old, v)
         else:
             out[k] = v
     return out
