@@ -46,8 +46,8 @@ Requirements:
 
 - No price may come from a quote time later than its timestamp.
 - Outlier and wide-spread quotes are removed upstream.
-- The session ends at the day's last timestamp: 16:00, or 13:00 on half days. No returns are
-  created after it.
+- The session ends at the day's last timestamp across stocks, rounded up to the minute and
+  capped at the configured close: 16:00, or 13:00 on half days. No returns are created after it.
 
 ### 1.2 Overnight returns
 
@@ -211,7 +211,7 @@ The three problems:
 
 | Param | Default | Meaning |
 |---|---|---|
-| `sync` | `native` (grid) / `pairwise_refresh` (quotes) | pair synchronisation |
+| `sync` | `native` | pair synchronisation: `native` for gridded input; `pairwise_refresh` for raw quotes; also `refresh` (one grid for all stocks) or an interval such as `1min` |
 | `variance_source` | `own` | data used for the diagonal |
 | `min_obs` | 10 | fewer observations → stock is NaN that day |
 | `psd` | false | project to PSD |
@@ -282,7 +282,7 @@ Why the threshold:
 
 | Param | Default | Meaning |
 |---|---|---|
-| `sync` | `native` (grid) / `refresh` (quotes) | synchronisation |
+| `sync` | `native` | synchronisation: `native` for gridded input; `refresh` for raw quotes; also an interval such as `1min` |
 | `n_factors` | `auto` | K, or a fixed integer |
 | `k_max` | 10 | upper bound on K |
 | `ic_sampling` | `native` | grid for the Bai–Ng criterion |
@@ -299,8 +299,10 @@ time across all stocks is set by the least active stock, so raise `min_obs` if n
 
 ## 5. Granularity rules
 
-`native` = the input's own spacing: the median gap between a stock's timestamps. The pipeline
-never resamples finer than the input.
+`native` = the input's own spacing: the median gap between a stock's timestamps (median over
+stocks). It requires gridded input (99% of timestamps on multiples of the spacing); raw quotes
+use refresh time instead. The pipeline never resamples finer than the input: a requested
+interval below the input's spacing is raised to it.
 
 | Input | n per day | Synchronisation | QMLE | BMN |
 |---|---|---|---|---|

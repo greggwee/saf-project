@@ -33,9 +33,13 @@ import numpy as np
 from scipy.fft import dst
 
 from corrforecast.realized.estimators.base import CovEstimator, DailyEstimate, register
-from corrforecast.realized.estimators.preaveraging import synchronized_returns
 from corrforecast.realized.psd import nearest_correlation_psd
-from corrforecast.realized.sampling import DayObservations, previous_tick, refresh_times
+from corrforecast.realized.sampling import (
+    DayObservations,
+    previous_tick,
+    refresh_times,
+    synchronized_returns,
+)
 
 
 def dst_coefficients(y: np.ndarray) -> np.ndarray:
@@ -169,9 +173,10 @@ class QMLEAitSahaliaFanXiu(CovEstimator):
     """Parameters
     ----------
     sync:
-        ``"pairwise_refresh"`` (AFX: refresh time per pair, most data-efficient, O(N^2) work),
-        ``"refresh"`` (one refresh-time grid for the whole universe; fast, loses data when N is large),
-        or a calendar grid such as ``"1min"`` / ``"30s"``.
+        ``"native"`` (the input's own grid; the default for gridded data),
+        ``"pairwise_refresh"`` (AFX: refresh time per pair, for raw quotes; O(N^2) work),
+        ``"refresh"`` (one refresh-time grid for the whole universe; loses data when N is large),
+        or a calendar grid such as ``"1min"`` (never finer than the input).
     variance_source:
         ``"own"`` — diagonal from the univariate QMLE on each asset's own observations (all ticks);
         ``"sync"`` — from the synchronised data.
@@ -187,7 +192,7 @@ class QMLEAitSahaliaFanXiu(CovEstimator):
 
     def __init__(
         self,
-        sync: str = "pairwise_refresh",
+        sync: str = "native",
         variance_source: str = "own",
         min_obs: int = 10,
         psd: bool = False,

@@ -20,8 +20,7 @@ from corrforecast.realized.estimators.base import (
     nan_mask_cov,
     register,
 )
-from corrforecast.realized.estimators.preaveraging import synchronized_returns
-from corrforecast.realized.sampling import DayObservations
+from corrforecast.realized.sampling import DayObservations, synchronized_returns
 
 C_STAR_PARZEN = 3.5134
 

@@ -20,8 +20,8 @@ from corrforecast.realized.estimators.base import (
 from corrforecast.realized.sampling import (
     DayObservations,
     grid_returns,
-    parse_interval,
     refresh_time_prices,
+    sampling_interval,
 )
 
 
@@ -36,8 +36,9 @@ class RealizedCov(CovEstimator):
     """Parameters
     ----------
     sampling:
-        Grid interval (``"15min"``, ``"5min"``, ``"1min"``, ``"30s"``) or ``"refresh"`` for
-        refresh-time sampling across the whole universe.
+        Grid interval (``"15min"``, ``"5min"``, ``"1min"``, ``"30s"``), ``"native"`` (the
+        input's own grid) or ``"refresh"`` for refresh-time sampling across the whole universe.
+        A grid finer than the input is raised to the input's spacing.
     min_obs:
         Assets with fewer raw observations that day are set to NaN.
     """
@@ -57,7 +58,7 @@ class RealizedCov(CovEstimator):
             r = np.full((max(len(p) - 1, 0), obs.n_assets), np.nan)
             r[:, idx] = np.diff(p, axis=0)
         else:
-            r = grid_returns(obs, parse_interval(self.sampling))
+            r = grid_returns(obs, sampling_interval(obs, self.sampling))
         r = np.where(valid[None, :], r, 0.0)
         cov, semi = realized_cov_and_semicov(r)
         return DailyEstimate(

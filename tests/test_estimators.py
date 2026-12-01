@@ -141,7 +141,7 @@ def test_denoisers_beat_naive_high_frequency_rcov(noisy_days) -> None:
     sparse = _corr_mae("realized_cov", {"sampling": "15min"}, noisy_days)
     qmle = _corr_mae("qmle_afx", {"sync": "pairwise_refresh"}, noisy_days)
     qmle_r = _corr_mae("qmle_afx", {"sync": "refresh"}, noisy_days)
-    bmn = _corr_mae("bmn_factor", {"n_factors": "auto"}, noisy_days)
+    bmn = _corr_mae("bmn_factor", {"sync": "refresh", "ic_sampling": "5min"}, noisy_days)
     assert qmle < naive and qmle_r < naive and bmn < naive
     assert qmle < sparse and bmn < sparse
 

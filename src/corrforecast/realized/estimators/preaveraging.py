@@ -26,12 +26,7 @@ from corrforecast.realized.estimators.base import (
     nan_mask_cov,
     register,
 )
-from corrforecast.realized.sampling import (
-    DayObservations,
-    grid_returns,
-    parse_interval,
-    refresh_time_prices,
-)
+from corrforecast.realized.sampling import DayObservations, synchronized_returns
 
 
 def g_triangle(x: np.ndarray) -> np.ndarray:
@@ -104,26 +99,6 @@ def prv(r: np.ndarray, theta: float = 1.0 / 3.0, bias_correct: bool = True) -> n
         theta_eff = k_n / np.sqrt(n)
         est -= psi1 / (2.0 * n * theta_eff**2 * psi2) * np.sum(r**2, axis=0)
     return est
-
-
-def synchronized_returns(
-    obs: DayObservations, sync: str, min_obs: int
-) -> tuple[np.ndarray, np.ndarray]:
-    """Return ``(r, valid)`` with ``r`` (n x p) synchronised returns, zero columns for invalid assets.
-
-    ``sync`` is ``"refresh"`` (refresh time across all valid assets) or a grid interval like ``"1min"``.
-    """
-    valid = obs.n_obs() >= max(min_obs, 2)
-    idx = np.flatnonzero(valid)
-    if sync == "refresh":
-        _, p = refresh_time_prices([obs.times[i] for i in idx], [obs.logp[i] for i in idx])
-        r = np.zeros((max(len(p) - 1, 0), obs.n_assets))
-        if len(p) > 1:
-            r[:, idx] = np.diff(p, axis=0)
-    else:
-        r = grid_returns(obs, parse_interval(sync))
-        r = np.where(valid[None, :], r, 0.0)
-    return r, valid
 
 
 @register

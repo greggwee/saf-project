@@ -22,7 +22,9 @@ class DayObservations:
 
     ``times[i]`` are seconds since the session open (sorted, unique) and
     ``logp[i]`` the corresponding log prices of asset ``assets[i]``.
-    Assets without data have empty arrays.
+    Assets without data have empty arrays. ``session_seconds`` runs from the open to the
+    session end: the day's last timestamp across assets, rounded up to the minute and capped
+    at the configured close (16:00, or 13:00 on half days); no return is created after it.
     """
 
     date: pd.Timestamp
@@ -79,6 +81,9 @@ class DayObservations:
             keep = np.append(t[1:] != t[:-1], True)
             times.append(t[keep])
             logp.append(p[keep])
+        last = max((float(t[-1]) for t in times if len(t)), default=None)
+        if last is not None:
+            sess = min(sess, 60.0 * np.ceil(last / 60.0 - 1e-9))
         return cls(
             date=pd.Timestamp(date),
             assets=np.asarray(assets),
@@ -93,6 +98,45 @@ def parse_interval(spec: str | float | int) -> float:
     if isinstance(spec, (int, float)):
         return float(spec)
     return pd.Timedelta(spec).total_seconds()
+
+
+def detect_granularity(obs: DayObservations) -> float:
+    """Input spacing in seconds: median over assets of the median gap between their timestamps.
+
+    NaN when no asset has two observations.
+    """
+    gaps = [float(np.median(np.diff(t))) for t in obs.times if len(t) >= 2]
+    return float(np.median(gaps)) if gaps else float("nan")
+
+
+def on_regular_grid(obs: DayObservations, spacing: float, share: float = 0.99) -> bool:
+    """True if at least ``share`` of all timestamps are multiples of ``spacing`` seconds."""
+    if not np.isfinite(spacing) or spacing <= 0:
+        return False
+    t = np.concatenate([x for x in obs.times if len(x)] or [np.empty(0)])
+    if len(t) == 0:
+        return False
+    k = t / spacing
+    return bool(np.mean(np.abs(k - np.round(k)) * spacing < 1e-3) >= share)
+
+
+def sampling_interval(obs: DayObservations, spec: str | float | int) -> float:
+    """Grid interval in seconds for ``spec`` (``"native"``, ``"15min"``, ``300``, ...).
+
+    ``"native"`` is the input's own spacing and requires gridded input. A calendar interval
+    finer than the input is raised to the input's spacing: the pipeline never samples finer
+    than its input (docs/denoising_spec.md §5).
+    """
+    g = detect_granularity(obs)
+    if spec == "native":
+        if not on_regular_grid(obs, g):
+            raise ValueError(
+                "sync/sampling 'native' needs input on a regular time grid; use 'refresh' "
+                "(or 'pairwise_refresh' for qmle_afx) for irregularly spaced quotes"
+            )
+        return g
+    interval = parse_interval(spec)
+    return max(interval, g) if np.isfinite(g) else interval
 
 
 def previous_tick(times: np.ndarray, values: np.ndarray, grid: np.ndarray) -> np.ndarray:
@@ -166,3 +210,25 @@ def refresh_time_prices(
         return tau, np.empty((0, len(times)))
     prices = np.column_stack([previous_tick(t, p, tau) for t, p in zip(times, logp, strict=True)])
     return tau, prices
+
+
+def synchronized_returns(
+    obs: DayObservations, sync: str, min_obs: int
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return ``(r, valid)``: synchronised log returns ``r`` (n x N) and the usable assets.
+
+    ``sync`` is ``"native"`` (the input's own grid), ``"refresh"`` (refresh time across all
+    valid assets) or a grid interval such as ``"1min"``. Assets with fewer than ``min_obs``
+    observations are not valid and get zero columns.
+    """
+    valid = obs.n_obs() >= max(min_obs, 2)
+    idx = np.flatnonzero(valid)
+    if sync == "refresh":
+        _, p = refresh_time_prices([obs.times[i] for i in idx], [obs.logp[i] for i in idx])
+        r = np.zeros((max(len(p) - 1, 0), obs.n_assets))
+        if len(p) > 1:
+            r[:, idx] = np.diff(p, axis=0)
+    else:
+        r = grid_returns(obs, sampling_interval(obs, sync))
+        r = np.where(valid[None, :], r, 0.0)
+    return r, valid

@@ -32,8 +32,13 @@ from corrforecast.realized.estimators.base import (
     register,
 )
 from corrforecast.realized.estimators.kernel import realized_kernel
-from corrforecast.realized.estimators.preaveraging import mrc, mrc_cross, prv, synchronized_returns
-from corrforecast.realized.sampling import DayObservations, grid_returns, parse_interval
+from corrforecast.realized.estimators.preaveraging import mrc, mrc_cross, prv
+from corrforecast.realized.sampling import (
+    DayObservations,
+    grid_returns,
+    sampling_interval,
+    synchronized_returns,
+)
 
 
 def bai_ng_n_factors(r: np.ndarray, k_max: int = 10) -> int:
@@ -90,7 +95,9 @@ class BollerslevMeddahiNyawa(CovEstimator):
     """Parameters
     ----------
     sync:
-        ``"refresh"`` (refresh time across all valid assets, as in BMN) or a grid like ``"1min"``.
+        ``"native"`` (the input's own grid; the default for gridded data), ``"refresh"``
+        (refresh time across all valid assets, as in BMN, for raw quotes) or a grid like
+        ``"1min"`` (never finer than the input).
     n_factors:
         Integer, or ``"auto"`` for the per-day Bai–Ng choice on ``ic_sampling`` returns.
     k_max:
@@ -107,13 +114,13 @@ class BollerslevMeddahiNyawa(CovEstimator):
 
     def __init__(
         self,
-        sync: str = "refresh",
+        sync: str = "native",
         n_factors: int | str = "auto",
         k_max: int = 10,
         theta: float = 1.0 / 3.0,
         pilot: str = "mrker",
         bandwidth: float | None = None,
-        ic_sampling: str = "5min",
+        ic_sampling: str = "native",
         min_obs: int = 10,
     ):
         self.sync, self.n_factors, self.k_max, self.theta = (
@@ -136,7 +143,7 @@ class BollerslevMeddahiNyawa(CovEstimator):
         if len(idx) < 2 or r.shape[0] < 8:
             return DailyEstimate(cov=np.full((N, N), np.nan), diagnostics={"n_returns": r.shape[0]})
         if self.n_factors == "auto":
-            r_ic = grid_returns(obs, parse_interval(self.ic_sampling))[:, idx]
+            r_ic = grid_returns(obs, sampling_interval(obs, self.ic_sampling))[:, idx]
             K = bai_ng_n_factors(np.nan_to_num(r_ic), self.k_max)
         else:
             K = int(self.n_factors)

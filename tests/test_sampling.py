@@ -2,13 +2,17 @@ import itertools
 
 import numpy as np
 import pandas as pd
+import pytest
 
 from corrforecast.realized.sampling import (
     DayObservations,
+    detect_granularity,
     grid_returns,
     previous_tick,
     refresh_time_prices,
     refresh_times,
+    sampling_interval,
+    synchronized_returns,
 )
 
 
@@ -53,3 +57,54 @@ def test_grid_returns_15min_gives_26_intervals() -> None:
     assert r.shape == (26, 2)
     assert np.isclose(np.nansum(r[:, 0]), 0.01)
     assert np.all(np.isnan(r[:, 1]))
+
+
+def _grid_frame(day: pd.Timestamp, close: str, freq: str, assets=(1, 2)) -> pd.DataFrame:
+    ts = pd.date_range(day + pd.Timedelta("09:30:00"), day + pd.Timedelta(close), freq=freq)
+    rng = np.random.default_rng(1)
+    return pd.concat(
+        [
+            pd.DataFrame(
+                {
+                    "asset_id": a,
+                    "timestamp": ts,
+                    "price": np.exp(np.cumsum(rng.normal(0, 1e-3, len(ts)))),
+                }
+            )
+            for a in assets
+        ]
+    )
+
+
+def test_half_day_session_ends_at_last_timestamp() -> None:
+    day = pd.Timestamp("2019-11-29")  # 13:00 close
+    obs = DayObservations.from_frame(day, _grid_frame(day, "13:00:00", "15min"), np.array([1, 2]))
+    assert obs.session_seconds == 3.5 * 3600
+    r = grid_returns(obs, 900)
+    assert r.shape == (14, 2) and np.all(r != 0)  # no stale returns after the close
+
+
+def test_native_granularity_and_never_finer() -> None:
+    day = pd.Timestamp("2020-01-02")
+    obs = DayObservations.from_frame(day, _grid_frame(day, "16:00:00", "15min"), np.array([1, 2]))
+    assert detect_granularity(obs) == 900
+    assert sampling_interval(obs, "native") == 900
+    assert sampling_interval(obs, "1min") == 900  # never sample finer than the input
+    assert sampling_interval(obs, "30min") == 1800
+    r, valid = synchronized_returns(obs, "native", min_obs=10)
+    assert r.shape == (26, 2) and valid.all()
+
+
+def test_native_rejects_irregular_quotes(rng) -> None:
+    day = pd.Timestamp("2020-01-02")
+    secs = np.sort(rng.uniform(0, 23400, 500))
+    frame = pd.DataFrame(
+        {
+            "asset_id": 1,
+            "timestamp": day + pd.Timedelta("09:30:00") + pd.to_timedelta(secs, unit="s"),
+            "price": 100.0,
+        }
+    )
+    obs = DayObservations.from_frame(day, frame, np.array([1]))
+    with pytest.raises(ValueError, match="native"):
+        sampling_interval(obs, "native")
