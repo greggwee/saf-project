@@ -1,0 +1,9 @@
+# Same as wrds_15min_rcov.yaml on the Databento EQUS.MINI alternative (one parquet per PERMNO):
+#   python data/scripts/fetch_sp500_pit_15m.py      -> data/taq/databento_mid15m
+#   corrforecast prepare-saf --taq-dir data/taq/databento_mid15m --out data/processed_databento
+# Set data.start/end to the span the Databento pull actually covers.
+extends: wrds_15min_rcov.yaml
+name: databento_15min_rcov
+data:
+  intraday: data/taq/databento_mid15m
+  daily: data/processed_databento/daily.parquet

@@ -1,0 +1,15 @@
+# AFX (2010) QMLE on the team's 1-minute NBBO grid:
+#   python data/scripts/data_getter.py --freq 1min ...   -> data/taq/wrds_1min/with_overnight
+# The daily inputs are the same as for the 15-minute run (overnight returns do not depend on
+# the grid).
+extends: wrds_15min_rcov.yaml
+name: wrds_1min_qmle
+data:
+  intraday: data/taq/wrds_1min/with_overnight
+realized:
+  estimator:
+    name: qmle_afx
+    params: {sync: 1min, variance_source: sync, min_obs: 50}
+  semicov_estimator:
+    name: realized_cov
+    params: {sampling: 15min}   # previous-tick 15-min from the 1-min grid = the baseline definition

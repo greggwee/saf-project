@@ -1,0 +1,13 @@
+# Bollerslev, Meddahi & Nyawa (2019) on the team's 1-minute NBBO grid (see wrds_1min_qmle.yaml).
+extends: wrds_15min_rcov.yaml
+name: wrds_1min_bmn
+data:
+  intraday: data/taq/wrds_1min/with_overnight
+realized:
+  estimator:
+    name: bmn_factor
+    params: {sync: 1min, n_factors: auto, k_max: 10, theta: 0.3333333, pilot: mrker,
+             ic_sampling: 5min, min_obs: 50}
+  semicov_estimator:
+    name: realized_cov
+    params: {sampling: 15min}

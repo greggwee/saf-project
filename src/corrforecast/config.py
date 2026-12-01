@@ -9,7 +9,7 @@ model with their own sections, so that one YAML file can drive every stage.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Literal, TypeVar
+from typing import Any, Literal, TypeVar, overload
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -90,11 +90,19 @@ class DenoiseConfig(_Strict):
 C = TypeVar("C", bound=BaseModel)
 
 
+@overload
+def load_config(path: str | Path, overrides: dict[str, Any] | None = None) -> DenoiseConfig: ...
+
+
+@overload
+def load_config(path: str | Path, overrides: dict[str, Any] | None, schema: type[C]) -> C: ...
+
+
 def load_config(
     path: str | Path,
     overrides: dict[str, Any] | None = None,
-    schema: type[C] = DenoiseConfig,  # type: ignore[assignment]
-) -> C:
+    schema: type[BaseModel] = DenoiseConfig,
+) -> BaseModel:
     """Load a YAML config into ``schema``. Relative paths are relative to the working directory.
 
     A config may start with ``extends: <other.yaml>`` (resolved relative to the file); the

@@ -1,0 +1,17 @@
+# BLT baseline on the team's WRDS TAQ 15-minute NBBO grid (data/README.md):
+#   python data/scripts/data_getter.py ...                  -> data/taq/wrds_15min/with_overnight
+#   corrforecast prepare-saf                                -> data/processed/daily.parquet
+#   corrforecast denoise configs/denoising/wrds_15min_rcov.yaml
+# Sample 2008-01..2026-06. Balanced panel: stocks in the S&P 500 on at least 99% of the
+# trading days (a few failed TAQ download days are tolerated). For the point-in-time universe
+# set data.universe_rule: all (N ~ 900; ~3 MB per day and matrix kind in float32).
+extends: blt_15min.yaml
+name: wrds_15min_rcov
+data:
+  intraday: data/taq/wrds_15min/with_overnight
+  intraday_columns: {asset_id: permno, timestamp: grid_time, price: mid}
+  daily: data/processed/daily.parquet
+  start: "2008-01-01"
+  end: "2026-06-30"
+  universe_rule: balanced
+  balanced_min_coverage: 0.99
