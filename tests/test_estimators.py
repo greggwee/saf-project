@@ -8,7 +8,7 @@ from scipy.optimize import minimize
 from corrforecast.data.synthetic import SyntheticSpec, simulate
 from corrforecast.realized.estimators import build_estimator
 from corrforecast.realized.estimators.bmn import bai_ng_n_factors, bmn_covariance
-from corrforecast.realized.estimators.preaveraging import mrc, preaverage_weights, prv
+from corrforecast.realized.estimators.preaveraging import mrc, noise_cov, preaverage_weights, prv
 from corrforecast.realized.estimators.qmle import (
     dst_coefficients,
     polarized_correlation,
@@ -188,7 +188,7 @@ def test_estimators_mark_missing_assets_nan() -> None:
         ]
     )
     obs = DayObservations.from_frame(day, fr, np.array([1, 2, 3, 4]))
-    for name in ("realized_cov", "qmle_afx", "bmn_factor", "mrc", "realized_kernel"):
+    for name in ("realized_cov", "qmle_afx", "bmn_factor"):
         cov = (
             build_estimator(name, {"n_factors": 1} if name == "bmn_factor" else {})
             .estimate(obs)
@@ -254,3 +254,32 @@ def test_polarization_at_the_boundary_is_realized_correlation(rng) -> None:
     assert both.mean() > 0.1
     rc = (yi * yj).sum(1) / np.sqrt(rvi * rvj)
     np.testing.assert_allclose(rho[both], rc[both], rtol=1e-10)
+
+
+def test_bmn_plain_sums_below_100_returns_is_pca_plus_diagonal(rng) -> None:
+    r = rng.normal(size=(26, 40)) * 1e-3
+    sig, d = bmn_covariance(r, 3)  # defaults: rcov pilot, no pre-averaging
+    assert d["k_n"] == 1 and d["n_factors"] == 3
+    w, V = np.linalg.eigh(r.T @ r)
+    W = V[:, np.argsort(w)[::-1][:3]]
+    factor = W @ W.T @ (r.T @ r) @ W @ W.T
+    resid = r - r @ W @ W.T
+    np.testing.assert_allclose(sig, factor + np.diag(np.sum(resid**2, 0)), atol=1e-15)
+
+
+def test_bmn_switches_on_preaveraging_at_100_returns(rng) -> None:
+    est = build_estimator("bmn_factor", {"n_factors": 2})
+    d15 = est.estimate(_grid_day(rng, freq="15min")).diagnostics
+    d1 = est.estimate(_grid_day(rng, freq="1min")).diagnostics
+    assert (d15["n_returns"], d15["k_n"]) == (26, 1)
+    assert (d1["n_returns"], d1["k_n"]) == (390, 7)  # k_n = ceil(sqrt(390) / 3)
+    assert d15["granularity_s"] == 900 and d1["granularity_s"] == 60
+
+
+def test_noise_covariance_has_no_price_variance(rng) -> None:
+    n = 200_000
+    x = np.cumsum(rng.normal(scale=1e-3, size=(n + 1, 2)), axis=0)  # efficient prices
+    r = np.diff(x + rng.normal(scale=2e-3, size=x.shape), axis=0)
+    om = noise_cov(r)
+    np.testing.assert_allclose(np.diag(om), 4e-6, rtol=0.02)  # = a^2, unaffected by sigma^2
+    assert abs(om[0, 1]) < 1e-7

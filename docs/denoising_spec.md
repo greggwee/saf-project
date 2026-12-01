@@ -220,6 +220,7 @@ The three problems:
 | `variance_source` | `own` | data used for the diagonal |
 | `min_obs` | 10 | fewer observations → stock is NaN that day |
 | `psd` | false | project to PSD |
+| `chunk` | 4096 | pairs per vectorised batch (memory only; no effect on results) |
 
 **Cost:**
 
@@ -294,11 +295,22 @@ Why the threshold:
 | `preaverage` | `auto` | `auto` (n ≥ 100), `on`, `off` |
 | `preaverage_min_n` | 100 | threshold for `auto` |
 | `theta` | 1/3 | pre-averaging window constant |
-| `pilot` | `auto` | `mrker` if n ≥ 100, else `rcov` |
+| `pilot` | `auto` | `mrker` if n ≥ 100, else `rcov` (also `mrc`: MRC without bias correction) |
+| `bandwidth` | none | realized kernel bandwidth H; none = Barndorff-Nielsen et al. (2011) rule of thumb |
 | `min_obs` | 10 (grid), 195 (quotes) | fewer observations → stock dropped that day |
 
 **Cost:** one eigendecomposition and a few matrix products per day. With raw quotes, refresh
 time across all stocks is set by the least active stock, so raise `min_obs` if needed.
+
+### 4.3 Baseline (BLT eq. 1)
+
+Plain realized covariance r̃ᵀr̃ and negative semicovariance (r̃⁻)ᵀ(r̃⁻), r̃⁻ = min(r̃, 0), on
+previous-tick returns r̃. Not denoised; the reference the other estimators are compared to.
+
+| Param | Default | Meaning |
+|---|---|---|
+| `sampling` | `15min` | grid interval (never finer than the input), `native`, or `refresh` |
+| `min_obs` | 1 | fewer observations → stock is NaN that day |
 
 ---
 
@@ -341,6 +353,8 @@ class CovEstimator(ABC):                          # realized/estimators/base.py
 ```
 
 - One estimator per module in `realized/estimators/`, registered with `@register`.
+  `preaveraging.py` (PRV, MRC, Ω̂) and `kernel.py` (realized kernel) hold BMN building blocks
+  and register no estimator.
 - Estimators do not read files, add overnight returns or annualise; `realized/compute.py` does
   that for all of them.
 - Every parameter appears in this document's parameter tables.

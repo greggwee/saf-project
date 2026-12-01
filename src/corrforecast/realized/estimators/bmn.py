@@ -3,25 +3,24 @@
 Setting: efficient prices follow a strict factor model ``dX* = b dF + dE`` and the
 observed prices carry microstructure noise that may itself have a factor
 structure ``u_it = c_i g_t + eta_it`` (which breaks estimators that assume
-cross-sectionally independent noise).  Algorithm (their eq. 15), on returns
-``r`` (n x p) synchronised by refresh time:
+cross-sectionally independent noise).  Algorithm (their eq. 15; docs/denoising_spec.md
+§4.2), on synchronised returns ``r`` (n x p):
 
-1. Pilot: multivariate realized kernel ``MRker`` -> eigenvectors ``W`` (p x K) of the
-   K largest eigenvalues.
+1. Pilot covariance -> eigenvectors ``W`` (p x K) of the K largest eigenvalues. The pilot is
+   the multivariate realized kernel ``MRker`` when n >= 100, else ``r'r``.
 2. Rotated factors: ``f_t = (1/p) W' r_t``.
-3. Factor variances ``PRV(f_k)`` (pre-averaged RV) and loadings
-   ``b_ik = MRC(r_i, f_k) / PRV(f_k)`` (modulated realized covariance).
-4. Residuals ``e_it = r_it - sum_k b_ik f_kt`` and idiosyncratic variances ``PRV(e_i)``.
-5. ``Sigma = b diag(PRV(f)) b' + diag(PRV(e))``, i.e.
-   ``Sigma_ij = sum_k MRC(r_i,f_k) MRC(r_j,f_k) / PRV(f_k)``,
-   ``Sigma_ii = sum_k MRC(r_i,f_k)^2 / PRV(f_k) + PRV(e_i)``.
+3. Factor variances ``V_k = Var(f_k)`` and loadings ``b_ik = Cov(r_i, f_k) / V_k``.
+4. Residuals ``e_it = r_it - sum_k b_ik f_kt`` and idiosyncratic variances ``D_i = Var(e_i)``.
+5. ``Sigma = b diag(V) b' + diag(D)``, positive definite by construction.
 
-The estimate is positive definite by construction.  K is fixed or chosen per
-day by the Bai & Ng (2002) IC_p1 criterion on sparsely sampled (default 5-min)
-returns, as in BMN's application (average K ≈ 3.3 for 384 S&P 500 stocks).
+Var and Cov are pre-averaged (PRV and MRC) when n >= 100 and plain sums of products
+("factor RCov") below that, where the pre-averaging window is too short to work.
+K is fixed or chosen per day by the Bai & Ng (2002) IC_p1 criterion.
 """
 
 from __future__ import annotations
+
+from typing import Any
 
 import numpy as np
 
@@ -32,13 +31,16 @@ from corrforecast.realized.estimators.base import (
     register,
 )
 from corrforecast.realized.estimators.kernel import realized_kernel
-from corrforecast.realized.estimators.preaveraging import mrc, mrc_cross, prv
+from corrforecast.realized.estimators.preaveraging import mrc, mrc_cross, prv, window_length
 from corrforecast.realized.sampling import (
     DayObservations,
+    detect_granularity,
     grid_returns,
     sampling_interval,
     synchronized_returns,
 )
+
+PREAVERAGE_MIN_N = 100
 
 
 def bai_ng_n_factors(r: np.ndarray, k_max: int = 10) -> int:
@@ -61,11 +63,17 @@ def bmn_covariance(
     r: np.ndarray,
     n_factors: int,
     theta: float = 1.0 / 3.0,
-    pilot: str = "mrker",
+    pilot: str = "rcov",
+    preaverage: bool = False,
     bandwidth: float | None = None,
     floor: float = 1e-12,
-) -> tuple[np.ndarray, dict]:
-    """BMN estimator on synchronised returns ``r`` (n x p). Returns ``(Sigma, diagnostics)``."""
+) -> tuple[np.ndarray, dict[str, Any]]:
+    """BMN estimator on synchronised returns ``r`` (n x p). Returns ``(Sigma, diagnostics)``.
+
+    ``pilot`` is ``"mrker"``, ``"mrc"`` or ``"rcov"``; ``preaverage`` switches Var/Cov in
+    steps 3-4 from plain sums to PRV/MRC. Variances are floored at ``floor`` times the
+    average return variance so that Sigma stays positive definite.
+    """
     n, p = r.shape
     K = int(max(1, min(n_factors, p)))
     if pilot == "mrker":
@@ -79,20 +87,27 @@ def bmn_covariance(
     w, V = np.linalg.eigh(0.5 * (pil + pil.T))
     W = V[:, np.argsort(w)[::-1][:K]]
     f = r @ W / p  # (n, K) rotated factors f_t = W' r_t / p
-    pf = prv(f, theta)
-    scale = max(float(np.mean(prv(r, theta, bias_correct=False))), floor)
+    if preaverage:
+        k_n = window_length(n, theta)
+        pf, cross = prv(f, theta), mrc_cross(r, f, theta)
+        scale = float(np.mean(prv(r, theta, bias_correct=False)))
+    else:
+        k_n = 1
+        pf, cross = np.sum(f**2, axis=0), r.T @ f
+        scale = float(np.mean(np.sum(r**2, axis=0)))
+    scale = max(scale, floor)
     pf = np.maximum(pf, floor * scale)
-    cross = mrc_cross(r, f, theta)  # (p, K)
-    b = cross / pf[None, :]
+    b = cross / pf[None, :]  # (p, K) loadings
     e = r - f @ b.T
-    pe = np.maximum(prv(e, theta), floor * scale)
+    pe = prv(e, theta) if preaverage else np.sum(e**2, axis=0)
+    pe = np.maximum(pe, floor * scale)
     sigma = (b * pf[None, :]) @ b.T + np.diag(pe)
-    return sigma, {"n_factors": K, "n_returns": n, "factor_prv": pf}
+    return sigma, {"n_factors": K, "n_returns": n, "k_n": k_n}
 
 
 @register
 class BollerslevMeddahiNyawa(CovEstimator):
-    """Parameters
+    """Parameters (docs/denoising_spec.md §4.2)
     ----------
     sync:
         ``"native"`` (the input's own grid; the default for gridded data), ``"refresh"``
@@ -100,14 +115,20 @@ class BollerslevMeddahiNyawa(CovEstimator):
         ``"1min"`` (never finer than the input).
     n_factors:
         Integer, or ``"auto"`` for the per-day Bai–Ng choice on ``ic_sampling`` returns.
+        Always capped at ``min(k_max, n - 1, p - 1)``.
     k_max:
-        Largest K considered by the information criterion.
+        Largest K considered.
+    ic_sampling:
+        Grid of the Bai–Ng returns: ``"native"`` or an interval (never finer than the input).
+    preaverage:
+        ``"auto"`` (pre-average when n >= ``preaverage_min_n``), ``"on"`` or ``"off"``.
     theta:
-        Pre-averaging tuning constant (``k_n = ceil(theta sqrt(n))``).
+        Pre-averaging window constant (``k_n = max(3, ceil(theta sqrt(n)))``).
     pilot:
-        ``"mrker"`` (BMN), ``"mrc"`` or ``"rcov"``.
+        ``"auto"`` (``"mrker"`` when n >= ``preaverage_min_n``, else ``"rcov"``), ``"mrker"``,
+        ``"mrc"`` or ``"rcov"``.
     min_obs:
-        Assets with fewer raw observations are dropped for the day (BMN drop stocks with < 195 trades).
+        Assets with fewer observations are dropped for the day (BMN use 195 on raw quotes).
     """
 
     name = "bmn_factor"
@@ -117,37 +138,50 @@ class BollerslevMeddahiNyawa(CovEstimator):
         sync: str = "native",
         n_factors: int | str = "auto",
         k_max: int = 10,
-        theta: float = 1.0 / 3.0,
-        pilot: str = "mrker",
-        bandwidth: float | None = None,
         ic_sampling: str = "native",
+        preaverage: str = "auto",
+        preaverage_min_n: int = PREAVERAGE_MIN_N,
+        theta: float = 1.0 / 3.0,
+        pilot: str = "auto",
+        bandwidth: float | None = None,
         min_obs: int = 10,
     ):
-        self.sync, self.n_factors, self.k_max, self.theta = (
+        if preaverage not in ("auto", "on", "off"):
+            raise ValueError("preaverage must be 'auto', 'on' or 'off'")
+        if pilot not in ("auto", "mrker", "mrc", "rcov"):
+            raise ValueError("pilot must be 'auto', 'mrker', 'mrc' or 'rcov'")
+        self.sync, self.n_factors, self.k_max, self.ic_sampling = (
             sync,
             n_factors,
             int(k_max),
+            ic_sampling,
+        )
+        self.preaverage, self.preaverage_min_n, self.theta = (
+            preaverage,
+            int(preaverage_min_n),
             float(theta),
         )
-        self.pilot, self.bandwidth, self.ic_sampling, self.min_obs = (
-            pilot,
-            bandwidth,
-            ic_sampling,
-            int(min_obs),
-        )
+        self.pilot, self.bandwidth, self.min_obs = pilot, bandwidth, int(min_obs)
 
     def estimate(self, obs: DayObservations) -> DailyEstimate:
-        r, valid = synchronized_returns(obs, self.sync, self.min_obs)
         N = obs.n_assets
+        r, valid = synchronized_returns(obs, self.sync, self.min_obs)
+        n = r.shape[0]
         idx = np.flatnonzero(valid)
-        if len(idx) < 2 or r.shape[0] < 8:
-            return DailyEstimate(cov=np.full((N, N), np.nan), diagnostics={"n_returns": r.shape[0]})
+        diag: dict[str, Any] = {"granularity_s": detect_granularity(obs), "n_returns": n}
+        if len(idx) < 2 or n < 8:
+            return DailyEstimate(cov=np.full((N, N), np.nan), diagnostics=diag)
+        big = n >= self.preaverage_min_n
+        use_pa = self.preaverage == "on" or (self.preaverage == "auto" and big)
+        pilot = ("mrker" if big else "rcov") if self.pilot == "auto" else self.pilot
         if self.n_factors == "auto":
             r_ic = grid_returns(obs, sampling_interval(obs, self.ic_sampling))[:, idx]
             K = bai_ng_n_factors(np.nan_to_num(r_ic), self.k_max)
         else:
             K = int(self.n_factors)
-        sig, diag = bmn_covariance(r[:, idx], K, self.theta, self.pilot, self.bandwidth)
+        K = max(1, min(K, self.k_max, n - 1, len(idx) - 1))
+        sig, d = bmn_covariance(r[:, idx], K, self.theta, pilot, use_pa, self.bandwidth)
         cov = np.full((N, N), np.nan)
         cov[np.ix_(idx, idx)] = sig
+        diag.update(n_factors=d["n_factors"], k_n=d["k_n"])
         return DailyEstimate(cov=nan_mask_cov(cov, valid), diagnostics=diag)

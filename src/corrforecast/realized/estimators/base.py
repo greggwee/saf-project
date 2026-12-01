@@ -50,7 +50,7 @@ def register(cls: type[CovEstimator]) -> type[CovEstimator]:
 
 def build_estimator(name: str, params: dict[str, Any] | None = None) -> CovEstimator:
     # import for registration side effects
-    from corrforecast.realized.estimators import bmn, kernel, preaveraging, qmle, realized_cov  # noqa: F401
+    from corrforecast.realized.estimators import bmn, qmle, realized_cov  # noqa: F401
 
     if name not in REGISTRY:
         raise KeyError(f"unknown estimator {name!r}; available: {sorted(REGISTRY)}")

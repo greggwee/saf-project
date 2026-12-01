@@ -1,6 +1,6 @@
 """Multivariate realized kernel (Barndorff-Nielsen, Hansen, Lunde & Shephard 2011).
 
-Used as the pilot estimator in the BMN (2019) procedure ("MRker", their eq. 21)
+Used as the pilot estimator in the BMN (2019) procedure ("MRker", their eq. 21) when n >= 100
 to obtain the eigenvectors that rotate returns into latent factors.  The Parzen
 kernel guarantees a positive semi-definite estimate.
 
@@ -13,14 +13,6 @@ BNHLS rule-of-thumb bandwidth ``H = c* xi^{4/5} n^{3/5}``, ``c* = 3.5134``.
 from __future__ import annotations
 
 import numpy as np
-
-from corrforecast.realized.estimators.base import (
-    CovEstimator,
-    DailyEstimate,
-    nan_mask_cov,
-    register,
-)
-from corrforecast.realized.sampling import DayObservations, synchronized_returns
 
 C_STAR_PARZEN = 3.5134
 
@@ -68,27 +60,3 @@ def realized_kernel(r: np.ndarray, bandwidth: float | None = None, jitter: int =
         g = x[h:].T @ x[:-h]
         out += w * (g + g.T)
     return out
-
-
-@register
-class RealizedKernelEstimator(CovEstimator):
-    name = "realized_kernel"
-
-    def __init__(
-        self,
-        sync: str = "refresh",
-        bandwidth: float | None = None,
-        jitter: int = 2,
-        min_obs: int = 10,
-    ):
-        self.sync, self.bandwidth, self.jitter, self.min_obs = (
-            sync,
-            bandwidth,
-            int(jitter),
-            int(min_obs),
-        )
-
-    def estimate(self, obs: DayObservations) -> DailyEstimate:
-        r, valid = synchronized_returns(obs, self.sync, self.min_obs)
-        cov = realized_kernel(r, self.bandwidth, self.jitter)
-        return DailyEstimate(cov=nan_mask_cov(cov, valid), diagnostics={"n_returns": r.shape[0]})
