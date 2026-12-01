@@ -31,6 +31,9 @@ python data/scripts/check_teammate_conversion.py                                
 
 # overnight returns over the whole 2008-2026 panel -> data/taq/wrds_15min/with_overnight/ (~2 min, no WRDS)
 # split days masked with data/crsp/crsp_dsf_v2_*.parquet (from pull_wrds.py)
+# drop the excluded share-class tickers (saf.universe.EXCLUDED_TRADING_SYMBOLS) from 2018+ files pulled
+# before the rule existed; new pulls and convert_teammate.py already skip them. Then rerun --overnight-only.
+python data/scripts/apply_exclusions.py --start 2018-01 --end 2026-06
 python data/scripts/data_getter.py --overnight-only
 ```
 
