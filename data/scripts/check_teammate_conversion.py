@@ -97,6 +97,8 @@ def main():
            f"{int(num('rows_by_ticker').sum())}; permno conflicts: {int(num('permno_conflicts').sum())}",
            f"- invalid_quotes total: {int(num('invalid_quotes').sum())}; rows after close: {int(num('rows_after_close').sum())}; "
            f"duplicates in input: {int(num('duplicates').sum())}; empty rows: {int(num('empty_rows').sum())}",
+           f"- PERMNO-days with an opening quote but no teammate rows (09:45-close left NaN, mostly share "
+           f"classes the teammate missed): {int(num('permno_days_no_teammate_rows').sum())}",
            f"- cov_min over months: {num('cov_min').min():.4f}; open_min over months: {num('open_min').min():.4f}\n",
            md(conv[[c for c in ["month", "status", "rows_unmapped", "tickers_unmapped", "invalid_quotes",
                                 "sessions_missing", "cov_min", "open_min"] if c in conv]]),

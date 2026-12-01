@@ -7,6 +7,8 @@ The teammate built 2008-2017 with an older notebook (``get_nbbo_batch``). Input 
 1. no 09:30 point (grid starts 09:45)  -> merge the opens of ``data_getter.py --opens``
 2. keyed by ticker                     -> PERMNO; see :func:`map_permno`
 3. no forward fill                     -> full PERMNO x grid, NBBO carried forward within the day
+                                          (a PERMNO-day absent from the teammate data keeps only
+                                          its 09:30 open: no open carried to the close)
 4. validity tested after picking the last quote of the bucket
                                        -> invalid quote dropped and the last valid grid point carried
                                           (approximation: the last *valid* quote of that bucket is
@@ -163,12 +165,15 @@ def map_permno(t, symmap, seg_map):
 
 
 # ---------------------------------------------------------------- grid
-def build_month_grid(quotes, symmap, sessions):
+def build_month_grid(quotes, symmap, sessions, intraday_days=None):
     """Full grid for a month: every expected (date, permno) x every grid point of its session.
 
     ``quotes``: [permno, grid_time, quote_time, bid, ask] (09:30 opens and later grid points, NaN
     for dropped quotes); ``symmap``: [date, permno, sym_root, sym_suffix, map_source];
-    ``sessions``: output of :func:`saf.grid.nyse_sessions`, restricted to the days to write.
+    ``sessions``: output of :func:`saf.grid.nyse_sessions`, restricted to the days to write;
+    ``intraday_days``: optional [permno, date] pairs present in the teammate data. Other
+    (permno, date) keep their 09:30 open but are NaN from 09:45 on: the teammate has no data for
+    them, and carrying the open all day would create fake zero returns.
     Returns the frame in the raw schema, NBBO carried forward within each (permno, date).
     """
     grid = sessions_grid(sessions)
@@ -177,6 +182,11 @@ def build_month_grid(quotes, symmap, sessions):
     full = full.sort_values(["permno", "grid_time"])
     g = full.groupby([full["permno"], full["date"]])
     full[["quote_time", "bid", "ask"]] = g[["quote_time", "bid", "ask"]].ffill()
+    if intraday_days is not None:
+        key = pd.MultiIndex.from_frame(full[["permno", "date"]])
+        has = key.isin(pd.MultiIndex.from_frame(intraday_days[["permno", "date"]]))
+        is_open = full["grid_time"].dt.strftime("%H:%M:%S") == SESSION_OPEN
+        full.loc[~has & ~is_open.to_numpy(), ["quote_time", "bid", "ask"]] = np.nan
     full["map_source"] = MAP_SOURCE
     return finalize_raw(full)
 
@@ -246,6 +256,10 @@ def convert_month(month, teammate, opens, seg, sessions):
 
     present = set(t["date"])
     stats["sessions_missing"] = [str(d.date()) for d in days if d not in present]
-    full = build_month_grid(quotes, symmap, sessions[sessions.index.isin(present)])
+    intraday = m[["permno", "date"]].drop_duplicates()
+    sm_days = symmap[symmap["date"].isin(present)][["permno", "date"]].drop_duplicates()
+    stats["permno_days_no_teammate_rows"] = int(
+        (~pd.MultiIndex.from_frame(sm_days).isin(pd.MultiIndex.from_frame(intraday))).sum())
+    full = build_month_grid(quotes, symmap, sessions[sessions.index.isin(present)], intraday)
     cov = coverage(full, symmap)
     return full, cov, stats

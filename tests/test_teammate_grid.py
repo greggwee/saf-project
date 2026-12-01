@@ -3,7 +3,8 @@ import pandas as pd
 import pytest
 
 from saf.grid import POINTS_FULL_DAY, POINTS_HALF_DAY, RAW_COLUMNS, RAW_DTYPES, TZ, session_grid
-from saf.taq_checks import day_coverage, points_per_day, schema_diff, seam_moves
+from saf.taq_checks import (compare_mids, day_coverage, missing_nbbo_tables, points_per_day,
+                            schema_diff, seam_moves)
 from saf.teammate_grid import convert_month, map_permno, normalize_teammate
 
 D1, D2 = pd.Timestamp("2012-06-14"), pd.Timestamp("2012-06-15")
@@ -129,3 +130,27 @@ def test_checks_on_converted(converted):
     after = full.assign(date=D2, grid_time=full["grid_time"] + pd.Timedelta(days=1))
     big, n = seam_moves(full, after, threshold=0.01)
     assert n == 1 and big["permno"].tolist() == [1]           # 10.5 close -> 9.9 open
+
+
+def test_missing_nbbo_tables():
+    tables = ["taqm_2012.complete_nbbo_20120614"]
+    assert missing_nbbo_tables([D1, D2], tables) == ["2012-06-15"]
+
+
+def test_compare_mids(converted):
+    full, _, _ = converted
+    other = full.copy()
+    other.loc[3, "mid"] = other.loc[3, "mid"] + 0.5
+    s, diff = compare_mids(full, other)
+    assert s["rows_both"] == len(full) and s["different_mid"] == 1 and len(diff) == 1
+    assert s["identical"] == len(full) - 1
+
+
+def test_open_not_carried_without_teammate_rows():
+    rows = [(D1, "09:45", "AAA", "AAA", None, 10.0, 10.2)]                 # nothing for BRK.B
+    opens = _opens([D1], [(1, "AAA", "", 9.9), (2, "BRK", "B", 100.0)])
+    full, cov, st = convert_month("2012-06", _teammate(rows), opens, _segments(), _sessions(D1))
+    b = full[full["permno"] == 2]
+    assert b["mid"].iloc[0] == pytest.approx(100.0)                       # real 09:30 open kept
+    assert b["mid"].iloc[1:].isna().all()                                  # no fake flat day
+    assert st["permno_days_no_teammate_rows"] == 1
