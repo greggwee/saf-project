@@ -35,6 +35,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from saf.returns import (OVERNIGHT_COL, attach_overnight, daily_open_close, load_price_factor_days,
+                         overnight_returns)
 from saf.universe import crsp_to_taq_symbol, get_monthly_universe, load_segments
 from saf.wrds import PGPASS_HOST, PGPASS_PORT, WrdsSession, init_pgpass, pgpass_ok  # noqa: F401
 
@@ -328,43 +330,7 @@ def test_day(df, day, opens):
 #    reportant la dernière clôture d'un mois sur l'autre. Brut : NON ajusté des splits/dividendes.
 #    Recommandé : laisser brut et régulariser après coup avec adjust_overnight.py.
 #    Si CRSP_DSF_DIR est renseigné, les jours de split (dlyfacprc != 1) sont mis à NaN.
-CRSP_DSF_DIR = None        # fixé par --crsp-dsf-dir
-CRSP_FAC_COL = "dlyfacprc" # facteur d'ajustement de prix CRSP CIZ (vérifier le nom de colonne)
-
-
-def load_split_days():
-    if not CRSP_DSF_DIR:
-        return None
-    parts = []
-    for f in sorted(Path(CRSP_DSF_DIR).glob("crsp_dsf_v2_*.parquet")):
-        d = pd.read_parquet(f, columns=["permno", "dlycaldt", CRSP_FAC_COL])
-        f_ = d[CRSP_FAC_COL].astype(float)
-        parts.append(d[f_.notna() & (f_ != 1)])          # CIZ : 1 = pas d'événement (10 = split 10:1)
-    s = pd.concat(parts)
-    return set(zip(s["permno"].astype(int), pd.to_datetime(s["dlycaldt"]).dt.normalize()))
-
-
-def add_overnight(month_df, prev_close, split_days=None):
-    """prev_close : {permno: log mid de clôture de la dernière séance du mois précédent}.
-    Un PERMNO absent la veille -> NaN (pas de saut sur plusieurs séances)."""
-    m = month_df.sort_values(["permno", "grid_time"]).copy()
-    m["logmid"] = np.log(m["mid"])
-    days = sorted(m["date"].unique())
-    first = m.groupby(["permno", "date"]).head(1).set_index(["permno", "date"])["logmid"]
-    last = m.groupby(["permno", "date"]).tail(1).set_index(["permno", "date"])["logmid"]
-    on = {}
-    for i, d in enumerate(days):
-        for p, lo in first.xs(d, level="date").items():
-            pc = prev_close.get(p) if i == 0 else last.get((p, days[i - 1]))
-            on[(p, d)] = lo - pc if pc is not None else np.nan
-    is_open = m.groupby(["permno", "date"]).cumcount() == 0
-    key = list(zip(m["permno"], m["date"]))
-    m["ret_overnight_raw"] = np.where(is_open, [on.get(k, np.nan) for k in key], np.nan)
-    if split_days:
-        hit = np.array([k in split_days for k in key])
-        m.loc[is_open & hit, "ret_overnight_raw"] = np.nan
-    new_close = last.xs(days[-1], level="date").to_dict()
-    return m.drop(columns="logmid"), new_close
+CRSP_DSF_DIR = DATA_DIR / "crsp"   # crsp_dsf_v2_*.parquet (pull_wrds.py) ; --crsp-dsf-dir pour changer
 
 
 # ---------------------------------------------------------------- boucle mensuelle
@@ -423,16 +389,26 @@ def download(df, start, end, out_dir):
 
 
 def overnight(out_dir):
-    split_days = load_split_days()
-    prev_close = {}
+    """Rendements overnight sur tout le panel de out_dir (logique dans saf.returns) :
+    passe 1 = ouverture/clôture par (PERMNO, jour) de tous les mois, passe 2 = écriture de
+    out_dir/with_overnight/YYYY-MM.parquet. Jours avec facteur de prix CRSP -> NaN."""
+    files = sorted(out_dir.glob("????-??.parquet"))
+    fac = load_price_factor_days(CRSP_DSF_DIR) if CRSP_DSF_DIR else None
+    if fac is None or fac.empty:
+        log.warning("pas de fichiers CRSP dsf_v2 dans %s : jours de split non masqués", CRSP_DSF_DIR)
+    daily = pd.concat([daily_open_close(pd.read_parquet(f, columns=["permno", "date", "grid_time", "mid"]))
+                       for f in files], ignore_index=True)
+    import pandas_market_calendars as mcal
+    sched = mcal.get_calendar("NYSE").schedule(start_date=daily["date"].min(), end_date=daily["date"].max())
+    on = overnight_returns(daily, fac, pd.DatetimeIndex(sched.index).normalize())
     final_dir = out_dir / "with_overnight"
     final_dir.mkdir(exist_ok=True)
-    for f in sorted(out_dir.glob("????-??.parquet")):
-        m = pd.read_parquet(f)
-        m["date"] = pd.to_datetime(m["date"]).dt.normalize()
-        m, prev_close = add_overnight(m, prev_close, split_days)
-        m.to_parquet(final_dir / f.name, index=False)
-        log.info("%s : %s rendements overnight", f.name, f"{m['ret_overnight_raw'].notna().sum():,}")
+    for f in files:
+        m = attach_overnight(pd.read_parquet(f), on)
+        tmp = final_dir / f"{f.stem}.tmp.parquet"
+        m.to_parquet(tmp, index=False, compression="snappy")
+        tmp.replace(final_dir / f.name)
+        log.info("%s : %s rendements overnight", f.name, f"{m[OVERNIGHT_COL].notna().sum():,}")
 
 
 def check():
@@ -464,7 +440,7 @@ def main():
     a.add_argument("--freq", default=FREQ)
     a.add_argument("--batch-size", type=int, default=BATCH_SIZE)
     a.add_argument("--wrds-user", default=os.environ.get("WRDS_USERNAME"))
-    a.add_argument("--crsp-dsf-dir", default=None)
+    a.add_argument("--crsp-dsf-dir", default=str(CRSP_DSF_DIR))
     a.add_argument("--init-pgpass", action="store_true")
     a.add_argument("--check", action="store_true")
     a.add_argument("--overnight-only", action="store_true")
