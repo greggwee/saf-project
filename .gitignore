@@ -14,6 +14,7 @@ data/ff/
 data/fred/
 data/taq/
 data/meta/
+data/features/
 
 # Old default output locations (before data/ was split by source)
 mid15m/
