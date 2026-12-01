@@ -5,3 +5,4 @@ extends: wrds_15min_rcov.yaml
 name: databento_15min_rcov
 data:
   intraday: data/taq/databento_mid15m
+  overnight_column: ret_overnight_raw   # not adjusted

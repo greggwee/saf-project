@@ -52,13 +52,17 @@ Requirements:
 ### 1.2 Overnight returns, calendar and universe
 
 The overnight return is log(09:30 price / previous close), one value per stock-day. It is not
-denoised; it is added after the estimator (§5). It comes, with the trading calendar and the
-universe, from one of two sources:
+denoised; it is added after the estimator (§5); a missing value adds nothing. It comes, with
+the trading calendar and the universe, from the daily panel or from the intraday files:
 
 | Source | Config | Overnight return | Calendar and universe |
 |---|---|---|---|
+| intraday files, adjusted (default) | `data.intraday: data/taq/wrds_15min/adjusted`, `data.daily` unset, `data.overnight_column: ret_overnight_adj` | first non-null value of that column per stock-day: adjusted for splits and distributions, `ret_overnight_raw + log(dlyfacprc) + log((1+dlyret)/(1+dlyretx))` from CRSP `dsf_v2` (`data/scripts/adjust_overnight.py`) | days with at least two prices per stock (monthly membership of the files) |
+| intraday files, raw | `data.intraday: data/taq/wrds_15min/with_overnight`, `data.daily` unset, `data.overnight_column: ret_overnight_raw` | not dividend-adjusted; NaN on split days if `data_getter.py` ran with `--crsp-dsf-dir` | as above |
 | daily panel | `data.daily: data/processed/daily.parquet` (built by `corrforecast prepare-saf` from CRSP) | `ret_overnight`: dividend-adjusted, NaN on split days | days and stocks of the panel (daily S&P 500 membership) |
-| intraday files | `data.daily` unset, `data.overnight_column: ret_overnight_raw` | first non-null value of that column per stock-day: not dividend-adjusted; NaN on split days if `data_getter.py` ran with `--crsp-dsf-dir` | days with at least two prices per stock (monthly membership of the files) |
+
+The intraday prices of `adjusted/` and `with_overnight/` are identical; only the overnight
+columns differ.
 
 ```
 date        asset_id  ret_overnight
@@ -72,9 +76,9 @@ The universe is then all stocks (`universe_rule: all`) or those present on at le
 
 ```yaml
 data:
-  intraday: data/taq/wrds_15min/with_overnight
+  intraday: data/taq/wrds_15min/adjusted
   intraday_columns: {asset_id: permno, timestamp: grid_time, price: mid}
-  overnight_column: ret_overnight_raw   # or daily: data/processed/daily.parquet
+  overnight_column: ret_overnight_adj   # or ret_overnight_raw, or daily: data/processed/daily.parquet
   universe_rule: balanced
   balanced_min_coverage: 0.99
 realized:

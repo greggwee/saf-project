@@ -30,9 +30,12 @@ pytest -q
 
 ## Run the denoising step on the team's data
 
-The WRDS TAQ 15-minute grid goes in `data/taq/wrds_15min/with_overnight/YYYY-MM.parquet`
-(`data/scripts/data_getter.py`, see [data/README.md](data/README.md)). Nothing else is needed:
-the calendar, the universe and the overnight returns are read from the same files.
+The WRDS TAQ 15-minute grid goes in `data/taq/wrds_15min/adjusted/YYYY-MM.parquet`
+(`data/scripts/data_getter.py`, then `data/scripts/adjust_overnight.py`, see
+[data/README.md](data/README.md)). Nothing else is needed: the calendar, the universe and the
+overnight returns (`ret_overnight_adj`, adjusted for splits and dividends) are read from the
+same files. With only `with_overnight/`, override `data.intraday` and set
+`data.overnight_column: ret_overnight_raw` (spec §1.2).
 
 ```bash
 corrforecast validate configs/denoising/wrds_15min_bmn.yaml    # 244 stocks, 4651 days

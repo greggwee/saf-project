@@ -5,6 +5,7 @@ extends: wrds_15min_rcov.yaml
 name: wrds_1min_qmle
 data:
   intraday: data/taq/wrds_1min/with_overnight
+  overnight_column: ret_overnight_raw   # no adjusted 1-minute files yet
 realized:
   estimator:
     name: qmle_afx

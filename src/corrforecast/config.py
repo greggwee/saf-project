@@ -38,7 +38,8 @@ class DataConfig(_Strict):
         description="Parquet file with the daily stock panel (`ret_overnight`, trading calendar).",
     )
     # Intraday column holding the overnight log return on the first row of each stock-day
-    # (team TAQ grid: `ret_overnight_raw`). Used only when `daily` is not set.
+    # (team TAQ grid: `ret_overnight_adj` in adjusted/, `ret_overnight_raw` in with_overnight/).
+    # Used only when `daily` is not set.
     overnight_column: str | None = None
     universe: Path | None = Field(
         default=None,
