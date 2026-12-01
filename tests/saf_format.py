@@ -1,7 +1,7 @@
 """Write synthetic data in the exact layout produced by the team's data scripts (``data/``).
 
 Mirrors ``data/scripts/data_getter.py`` (TAQ 15-min grid with overnight) and
-``saf.wrds_pull`` (raw CRSP / Compustat / FF tables), so the bridge in
+``saf.wrds_pull`` (the raw CRSP daily table), so the bridge in
 ``corrforecast.data.adapters.saf_pull`` can be tested without WRDS access.
 """
 
@@ -88,7 +88,7 @@ def write_saf_layout(
     for m, part in g.groupby(g["date"].dt.to_period("M")):
         part[cols].to_parquet(taq / f"{m}.parquet", index=False)
 
-    # --- CRSP daily / monthly (all dates, like the pull: not restricted to membership)
+    # --- CRSP daily (all dates, like the pull: not restricted to membership)
     (data / "crsp").mkdir()
     d = daily.rename(
         columns={
@@ -104,61 +104,7 @@ def write_saf_layout(
         part[
             ["permno", "dlycaldt", "dlyret", "dlyretx", "dlyprc", "dlycap", "dlyfacprc"]
         ].to_parquet(data / "crsp" / f"crsp_dsf_v2_{y}.parquet", index=False)
-    mo: pd.DataFrame = sim["monthly"]  # type: ignore[assignment]
-    msf = mo.rename(
-        columns={"asset_id": "permno", "month": "mthcaldt", "ret": "mthret", "mktcap": "mthcap"}
-    )
-    for y, part in msf.groupby(msf["mthcaldt"].dt.year):
-        part[["permno", "mthcaldt", "mthret", "mthcap"]].to_parquet(
-            data / "crsp" / f"crsp_msf_v2_{y}.parquet", index=False
-        )
-    pd.DataFrame(
-        {
-            "gvkey": seg["gvkey"],
-            "lpermno": assets.astype(float),
-            "linkprim": "P",
-            "linkdt": pd.Timestamp("1990-01-01"),
-            "linkenddt": pd.NaT,
-        }
-    ).to_parquet(data / "crsp" / "crsp_ccmxpf_lnkhist.parquet", index=False)
 
-    # --- Compustat: GICS history and book equity
-    (data / "compustat").mkdir()
-    sectors = mo.drop_duplicates("asset_id").set_index("asset_id")["sector"]
-    pd.DataFrame(
-        {
-            "gvkey": seg["gvkey"],
-            "indfrom": pd.Timestamp("1990-01-01"),
-            "indthru": pd.NaT,
-            "gsector": sectors.reindex(assets).astype(float).to_numpy(),
-            "ggroup": np.nan,
-            "gind": np.nan,
-            "gsubind": np.nan,
-        }
-    ).to_parquet(data / "compustat" / "comp_co_hgic.parquet", index=False)
-    rng = np.random.default_rng(1)
-    years = range(days[0].year - 2, days[-1].year + 1)
-    pd.DataFrame(
-        [
-            {"gvkey": gk, "datadate": pd.Timestamp(y, 12, 31), "ceq": float(rng.uniform(100, 5000))}
-            for gk in seg["gvkey"]
-            for y in years
-        ]
-    ).to_parquet(data / "compustat" / "comp_funda.parquet", index=False)
-
-    # --- Fama-French monthly
-    (data / "ff").mkdir()
-    mkt: pd.DataFrame = sim["market"]  # type: ignore[assignment]
-    pd.DataFrame(
-        {
-            "date": mkt["month"] - pd.offsets.MonthBegin(1),
-            "mktrf": mkt["mkt_excess"],
-            "rf": mkt["rf"],
-            "smb": 0.0,
-            "hml": 0.0,
-            "umd": 0.0,
-        }
-    ).to_parquet(data / "ff" / "ff_factors_monthly.parquet", index=False)
     return {
         "data": data,
         "taq": taq,

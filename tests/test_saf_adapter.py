@@ -48,7 +48,6 @@ def test_prepared_tables_follow_contract(saf_root) -> None:
     root, info = saf_root
     p = root / "data" / "processed"
     daily = pd.read_parquet(p / "daily.parquet")
-    monthly = pd.read_parquet(p / "monthly.parquet")
     # daily rows exist only while a stock is an index member (membership applied by day)
     for a, frm in info["member_from"].items():
         assert daily.loc[daily["asset_id"] == a, "date"].min() >= frm
@@ -56,9 +55,7 @@ def test_prepared_tables_follow_contract(saf_root) -> None:
         if pd.notna(to):
             assert daily.loc[daily["asset_id"] == a, "date"].max() <= to
     assert daily["ret_overnight"].notna().mean() > 0.95
-    assert {"beta", "size", "bm", "rev", "mom", "sector", "mktcap", "ret"} <= set(monthly.columns)
-    assert monthly["sector"].ne("NA").all()
-    assert monthly["beta"].notna().mean() > 0.3  # 24-month minimum window
+    assert sorted(p.iterdir()) == [p / "daily.parquet", p / "universe.csv"]
 
 
 def test_reader_maps_taq_columns(saf_root, tmp_path) -> None:

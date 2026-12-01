@@ -47,7 +47,6 @@ def simulate(spec: SyntheticSpec) -> dict[str, object]:
     n, d_count = spec.n_assets, len(days)
     assets = np.arange(10001, 10001 + n)
     sectors = np.arange(n) % spec.n_sectors
-    sector_codes = np.array([10, 15, 20, 25, 30, 35, 40, 45, 50, 55])[sectors % 10].astype(str)
 
     beta = 1.0 + 0.3 * rng.standard_normal(n)
     sec_load = 0.6 + 0.2 * rng.random(n)
@@ -130,60 +129,9 @@ def simulate(spec: SyntheticSpec) -> dict[str, object]:
     intraday["date"] = intraday["timestamp"].dt.normalize()
     daily = pd.concat(daily_rows, ignore_index=True)
 
-    # ---- monthly panel -------------------------------------------------
-    daily["month"] = daily["date"].dt.to_period("M").dt.to_timestamp(how="end").dt.normalize()
-    mret = (
-        daily.groupby(["month", "asset_id"])["ret"]
-        .apply(lambda r: float(np.prod(1 + r) - 1))
-        .rename("ret")
-    )
-    mcap = daily.groupby(["month", "asset_id"])["mktcap"].last()
-    monthly = pd.concat([mret, mcap], axis=1).reset_index()
-    months = monthly["month"].unique()
-    chars = [
-        "size",
-        "bm",
-        "rev",
-        "nsi",
-        "cei",
-        "acc",
-        "noa",
-        "agr",
-        "inta",
-        "oscore",
-        "mom",
-        "gpf",
-        "roa",
-        "dis",
-    ]
-    sector_map = dict(zip(assets, sector_codes, strict=True))
-    beta_map = dict(zip(assets, beta, strict=True))
-    state = rng.standard_normal((len(chars), n))
-    char_frames = []
-    for mo in months:
-        state = 0.9 * state + np.sqrt(1 - 0.81) * rng.standard_normal(state.shape)
-        f = pd.DataFrame(state.T, columns=chars)
-        f["month"], f["asset_id"] = mo, assets
-        f["beta"] = [beta_map[a] + 0.1 * rng.standard_normal() for a in assets]
-        char_frames.append(f)
-    monthly = monthly.merge(pd.concat(char_frames), on=["month", "asset_id"])
-    monthly["sector"] = monthly["asset_id"].map(sector_map)
-    daily = daily.drop(columns="month")
-
-    # ---- market --------------------------------------------------------
-    w = monthly.pivot(index="month", columns="asset_id", values="mktcap").shift(1)
-    r = monthly.pivot(index="month", columns="asset_id", values="ret")
-    vw = (w.div(w.sum(axis=1), axis=0) * r).sum(axis=1)
-    market = pd.DataFrame({"month": vw.index, "rf": 0.002})
-    market["mkt_excess"] = vw.to_numpy() - market["rf"]
-    for c in ("dp", "ep", "bm", "ntis", "tbl", "tms", "dfy", "svar"):
-        market[c] = np.cumsum(0.1 * rng.standard_normal(len(market)))
-
     return {
         "intraday": intraday,
         "daily": daily,
-        "monthly": monthly,
-        "market": market,
         "true_cov": true_cov,
         "days": days,
         "assets": assets,
@@ -201,9 +149,8 @@ def write_synthetic(out_dir: str | Path, spec: SyntheticSpec = SyntheticSpec()) 
     p = out / "intraday"
     intraday.to_parquet(p, partition_cols=["year"], index=False)
     paths["intraday"] = p
-    for key in ("daily", "monthly", "market"):
-        paths[key] = out / f"{key}.parquet"
-        frame: pd.DataFrame = data[key]
-        frame.to_parquet(paths[key], index=False)
+    paths["daily"] = out / "daily.parquet"
+    daily: pd.DataFrame = data["daily"]
+    daily.to_parquet(paths["daily"], index=False)
     np.save(out / "true_cov.npy", data["true_cov"])
     return paths

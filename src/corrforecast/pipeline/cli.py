@@ -72,7 +72,6 @@ def _cmd_prepare_saf(args: argparse.Namespace) -> int:
         Path(args.out),
         Path(args.segments),
         membership=not args.no_membership,
-        characteristics=args.characteristics,
     )
     print("\n".join(f"{k}: {v}" for k, v in paths.items()))
     return 0
@@ -106,11 +105,9 @@ def build_parser() -> tuple[argparse.ArgumentParser, argparse._SubParsersAction]
     d.set_defaults(func=_cmd_denoise)
 
     ps = sub.add_parser(
-        "prepare-saf", help="build daily/monthly/market inputs from the team's data/ pulls"
+        "prepare-saf", help="build the daily panel from the team's data/ pulls (CRSP + TAQ grid)"
     )
-    ps.add_argument(
-        "--data-dir", default="data", help="repo data/ folder (crsp/, compustat/, ff/ ...)"
-    )
+    ps.add_argument("--data-dir", default="data", help="repo data/ folder (reads crsp/)")
     ps.add_argument(
         "--taq-dir",
         default="data/taq/wrds_15min/with_overnight",
@@ -118,11 +115,6 @@ def build_parser() -> tuple[argparse.ArgumentParser, argparse._SubParsersAction]
     )
     ps.add_argument("--segments", default="data/universe/sp500_pit_identifiers_segments.csv")
     ps.add_argument("--out", default="data/processed")
-    ps.add_argument(
-        "--characteristics",
-        default=None,
-        help="optional parquet/csv with month, asset_id and extra characteristic columns",
-    )
     ps.add_argument(
         "--no-membership",
         action="store_true",

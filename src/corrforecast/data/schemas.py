@@ -114,34 +114,6 @@ DAILY = TableSchema(
     unique_key=("date", "asset_id"),
 )
 
-MONTHLY = TableSchema(
-    name="monthly",
-    doc="Monthly stock panel; `month` is the last calendar day (or last trading day) of the month.",
-    columns=(
-        Column("month", "datetime"),
-        ID,
-        Column("mktcap", "numeric", check=_positive, check_doc="market cap at month end"),
-        Column("sector", "string", check_doc="GICS 2-digit sector code"),
-        Column(
-            "ret", "numeric", required=False, nullable=True, check_doc="monthly simple total return"
-        ),
-        # characteristic columns are checked dynamically against FeatureConfig.factor_characteristics
-    ),
-    unique_key=("month", "asset_id"),
-)
-
-MARKET = TableSchema(
-    name="market",
-    doc="Monthly market-level series used by the applications.",
-    columns=(
-        Column("month", "datetime"),
-        Column("mkt_excess", "numeric", check_doc="CRSP VW market return minus risk-free rate"),
-        Column("rf", "numeric", check_doc="one-month risk-free rate (simple, monthly)"),
-    ),
-    unique_key=("month",),
-)
-
-
 _KIND_CHECK: dict[str, Callable[[pd.Series], bool]] = {
     "datetime": lambda s: pd.api.types.is_datetime64_any_dtype(s),
     "numeric": lambda s: pd.api.types.is_numeric_dtype(s) and not pd.api.types.is_bool_dtype(s),
