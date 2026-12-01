@@ -1,7 +1,6 @@
 # AFX (2010) QMLE on the team's 1-minute NBBO grid:
 #   python data/scripts/data_getter.py --freq 1min ...   -> data/taq/wrds_1min/with_overnight
-# The daily inputs are the same as for the 15-minute run (overnight returns do not depend on
-# the grid).
+# Calendar, universe and overnight returns come from the 1-minute files as in wrds_15min_rcov.yaml.
 extends: wrds_15min_rcov.yaml
 name: wrds_1min_qmle
 data:

@@ -1,0 +1,10 @@
+# Aït-Sahalia, Fan & Xiu (2010) QMLE on the team's 15-minute grid (docs/denoising_spec.md §4.1).
+# With n = 26 returns per day the noise is hard to identify and the result is RCov at best:
+# a check of the method, not an improvement (spec §4.1 "By granularity"). The intended input
+# is the 1-minute grid (wrds_1min_qmle.yaml).
+extends: wrds_15min_rcov.yaml
+name: wrds_15min_qmle
+realized:
+  estimator:
+    name: qmle_afx
+    params: {sync: native, variance_source: own, min_obs: 10, psd: false}

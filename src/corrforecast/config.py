@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Literal, TypeVar, overload
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class _Strict(BaseModel):
@@ -22,8 +22,9 @@ class _Strict(BaseModel):
 class DataConfig(_Strict):
     """Locations of the cleaned input data (see ``docs/data_contract.md``).
 
-    The denoising step needs the intraday prices and the daily panel (trading calendar,
-    universe and overnight returns).
+    The denoising step needs the intraday prices, the trading calendar, the universe and the
+    overnight returns. The last three come from the daily panel when ``daily`` is set;
+    otherwise they are derived from the intraday files themselves (``overnight_column``).
     """
 
     intraday: Path = Field(
@@ -32,9 +33,13 @@ class DataConfig(_Strict):
     # Map contract column -> source column for the intraday files, e.g. the saf TAQ grid:
     # {asset_id: permno, timestamp: grid_time, price: mid}. Rows with a null price are dropped.
     intraday_columns: dict[str, str] = Field(default_factory=dict)
-    daily: Path = Field(
-        description="Parquet file with the daily stock panel (`ret_overnight`, trading calendar)."
+    daily: Path | None = Field(
+        default=None,
+        description="Parquet file with the daily stock panel (`ret_overnight`, trading calendar).",
     )
+    # Intraday column holding the overnight log return on the first row of each stock-day
+    # (team TAQ grid: `ret_overnight_raw`). Used only when `daily` is not set.
+    overnight_column: str | None = None
     universe: Path | None = Field(
         default=None,
         description="Optional CSV/Parquet with an `asset_id` column fixing the stock universe.",
@@ -81,6 +86,16 @@ class DenoiseConfig(_Strict):
         if not v or any(c in v for c in r"\/:*?\"<>| "):
             raise ValueError("run name must be a non-empty filesystem-safe token")
         return v
+
+    @model_validator(mode="after")
+    def _overnight_source(self) -> DenoiseConfig:
+        d = self.data
+        if self.realized.include_overnight and d.daily is None and d.overnight_column is None:
+            raise ValueError(
+                "realized.include_overnight needs data.daily (column `ret_overnight`) or "
+                "data.overnight_column; or set realized.include_overnight: false"
+            )
+        return self
 
     @property
     def run_dir(self) -> Path:

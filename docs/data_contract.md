@@ -70,7 +70,7 @@ month at a time.
 | `date`          | date   | yes | trading days. The set of dates defines the trading calendar |
 | `asset_id`      | id     | yes | |
 | `ret`           | float  | yes | daily simple total return (CRSP `RET`). Used for pairs-trading betas |
-| `ret_overnight` | float  | yes, unless `realized.include_overnight: false` | **log** return from the previous close to today's first intraday price, **adjusted for splits and dividends** (for example `log(1+RET) - log(P_close/P_open)`, or from CRSP `OPENPRC`/`cfacpr`) |
+| `ret_overnight` | float  | yes, unless `realized.include_overnight: false` or the overnight return comes from the intraday files (`data.overnight_column`, see `docs/denoising_spec.md` §1.2) | **log** return from the previous close to today's first intraday price, **adjusted for splits and dividends** (for example `log(1+RET) - log(P_close/P_open)`, or from CRSP `OPENPRC`/`cfacpr`) |
 | `mktcap`        | float  | no | |
 | `price`, `shrcd`, `exchcd`, `n_trades` | | no | only needed if you want the pipeline to re-check the universe filters |
 

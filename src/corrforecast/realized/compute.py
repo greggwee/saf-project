@@ -149,6 +149,7 @@ def compute_daily_matrices(
             "estimator": cfg.realized.estimator.model_dump(),
             "semicov_estimator": cfg.realized.semicov_estimator.model_dump(),
             "include_overnight": cfg.realized.include_overnight,
+            "inputs_source": inputs.source,
             "annualization": cfg.realized.annualization,
             "git_rev": _git_rev(),
         },

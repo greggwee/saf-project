@@ -97,3 +97,31 @@ def test_denoise_runs_on_saf_layout(saf_root, tmp_path, rule) -> None:
         assert len(store.assets) == 20 and not present.all()
     else:
         assert present.all()
+
+
+def test_inputs_from_the_intraday_files_match_the_daily_panel(saf_root, tmp_path) -> None:
+    root, _ = saf_root
+    cfg = _config(root, tmp_path, "all")
+    raw = cfg.model_dump(mode="json")
+    raw["data"].update(daily=None, overnight_column="ret_overnight_raw")
+    from_files = load_denoise_inputs(DenoiseConfig.model_validate(raw).data)
+    from_daily = load_denoise_inputs(cfg.data)
+    assert from_files.source == "intraday:ret_overnight_raw" and from_daily.source == "daily"
+    np.testing.assert_array_equal(from_files.assets, from_daily.assets)
+    pd.testing.assert_index_equal(from_files.trading_days, from_daily.trading_days)
+    a = from_daily.overnight
+    b = from_files.overnight.reindex_like(a)
+    both = (a.notna() & b.notna()).to_numpy()
+    assert both.mean() > 0.7
+    np.testing.assert_allclose(a.to_numpy()[both], b.to_numpy()[both], atol=0.01)
+    # the files hold whole months around index entry and exit: never fewer stock-days
+    assert from_files.overnight.notna().sum().sum() >= a.notna().sum().sum()
+
+
+def test_overnight_source_is_required() -> None:
+    with pytest.raises(ValueError, match="overnight"):
+        DenoiseConfig.model_validate({"name": "x", "data": {"intraday": "a"}})
+    cfg = DenoiseConfig.model_validate(
+        {"name": "x", "data": {"intraday": "a"}, "realized": {"include_overnight": False}}
+    )
+    assert cfg.data.daily is None
