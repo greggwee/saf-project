@@ -3,20 +3,35 @@
 __pycache__/
 *.egg-info/
 .pytest_cache/
+.DS_Store
 
-HANDOFF.md
+HANDOFF*.md
 modal_run_*.csv
 
-# Pulled data (WRDS / Databento licences): only data/universe/ and data/scripts/ are committed.
-data/crsp/
-data/compustat/
-data/ff/
-data/fred/
-data/taq/
-data/meta/
-data/features/
+# Data (WRDS / Databento licences; shared on the team Google Drive, never in git).
+# Everything under data/ is ignored except the README, the scripts and the small committed
+# reference file data/universe/sp500_pit_identifiers_segments.csv. Folders or symlinks such as
+# data/crsp, data/compustat, data/ff, data/fred, data/taq, data/meta, data/features are covered.
+data/*
+!data/README.md
+!data/scripts/
+!data/universe/
+data/universe/*
+!data/universe/sp500_pit_identifiers_segments.csv
+data/scripts/**/*.csv
+data/scripts/**/*.log
+
+# Data files anywhere else in the repo
+*.parquet
+*.npz
+*.feather
+*.pkl
+*.h5
+*.zst
 
 # Old default output locations (before data/ was split by source)
 mid15m/
 wrds_raw/
 data_wrds_15min/
+data_wrds_opens/
+data/utils/
