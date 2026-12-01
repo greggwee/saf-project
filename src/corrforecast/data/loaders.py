@@ -23,6 +23,26 @@ from corrforecast.data.schemas import DAILY, INTRADAY, DataContractError, valida
 log = logging.getLogger(__name__)
 
 
+def parquet_dataset(path: Path) -> ds.Dataset:
+    """A Parquet file or directory (hive partitions allowed) as a pyarrow dataset.
+
+    In a directory only ``*.parquet`` files are read (names starting with ``.`` or ``_`` are
+    skipped), so reports stored next to the data, such as ``OVERNIGHT_REPORT.md`` in
+    ``data/taq/wrds_15min/adjusted``, are ignored.
+    """
+    path = Path(path)
+    if not path.is_dir():
+        return ds.dataset(path, format="parquet", partitioning="hive")
+    files = sorted(
+        f.as_posix() for f in path.rglob("*.parquet") if not f.name.startswith((".", "_"))
+    )
+    if not files:
+        raise FileNotFoundError(f"no .parquet files under {path}")
+    return ds.dataset(
+        files, format="parquet", partitioning="hive", partition_base_dir=path.as_posix()
+    )
+
+
 def _read_table(path: Path) -> pd.DataFrame:
     """Read a Parquet file/directory (hive partitions allowed) or a CSV file."""
     path = Path(path)
@@ -34,7 +54,7 @@ def _read_table(path: Path) -> pd.DataFrame:
             if c in df.columns:
                 df[c] = pd.to_datetime(df[c])
         return df
-    return ds.dataset(path, format="parquet", partitioning="hive").to_table().to_pandas()
+    return parquet_dataset(path).to_table().to_pandas()
 
 
 def _ts_scalar(ts_type: pa.DataType, t: pd.Timestamp) -> pa.Scalar:
@@ -103,7 +123,7 @@ def intraday_stock_days(cfg: DataConfig, min_obs: int = 2) -> pd.DataFrame:
     cols = {c: cfg.intraday_columns.get(c, c) for c in ("asset_id", "timestamp", "price")}
     if cfg.overnight_column:
         cols["ret_overnight"] = cfg.overnight_column
-    dset = ds.dataset(cfg.intraday, format="parquet", partitioning="hive")
+    dset = parquet_dataset(cfg.intraday)
     missing = [c for c in cols.values() if c not in dset.schema.names]
     if missing:
         raise DataContractError(
@@ -193,7 +213,7 @@ class IntradayReader:
         self.path = Path(path)
         if not self.path.exists():
             raise FileNotFoundError(self.path)
-        self.dataset = ds.dataset(self.path, format="parquet", partitioning="hive")
+        self.dataset = parquet_dataset(self.path)
         # contract name -> source column name (identity by default)
         self.cols = {c: (columns or {}).get(c, c) for c in ("asset_id", "timestamp", "price")}
         missing = [src for src in self.cols.values() if src not in self.dataset.schema.names]

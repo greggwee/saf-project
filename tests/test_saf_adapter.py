@@ -1,5 +1,6 @@
 """The denoising step on data in the layout of the team's ``data/`` folder (point-in-time S&P 500)."""
 
+import shutil
 from pathlib import Path
 
 import numpy as np
@@ -113,6 +114,20 @@ def test_inputs_from_the_intraday_files_match_the_daily_panel(saf_root, tmp_path
     np.testing.assert_allclose(a.to_numpy()[both], b.to_numpy()[both], atol=0.01)
     # the files hold whole months around index entry and exit: never fewer stock-days
     assert from_files.overnight.notna().sum().sum() >= a.notna().sum().sum()
+
+
+def test_non_parquet_files_next_to_the_data_are_ignored(saf_root, tmp_path) -> None:
+    root, info = saf_root
+    taq = tmp_path / "adjusted"  # adjust_overnight.py writes OVERNIGHT_REPORT.md here
+    shutil.copytree(info["taq"], taq)
+    (taq / "OVERNIGHT_REPORT.md").write_text("# report\n")
+    raw = _config(root, tmp_path, "all").model_dump(mode="json")
+    raw["data"].update(intraday=str(taq), daily=None, overnight_column="ret_overnight_raw")
+    cfg = DenoiseConfig.model_validate(raw)
+    inputs = load_denoise_inputs(cfg.data)
+    reader = IntradayReader.from_config(cfg.data, inputs.assets)
+    _, frame = next(reader.iter_days(inputs.trading_days[:1]))
+    assert inputs.n_assets == 20 and len(frame) > 0
 
 
 def test_overnight_source_is_required() -> None:

@@ -25,7 +25,8 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-import pyarrow.dataset as ds
+
+from corrforecast.data.loaders import parquet_dataset
 
 log = logging.getLogger(__name__)
 
@@ -44,7 +45,7 @@ def intraday_days(taq_dir: Path, min_mids: int = 2) -> pd.DataFrame:
 
     Reads only ``permno, grid_time, mid, ret_overnight_raw`` file by file (memory-light).
     """
-    dset = ds.dataset(Path(taq_dir), format="parquet")
+    dset = parquet_dataset(Path(taq_dir))
     cols = ["permno", "grid_time", "mid", "ret_overnight_raw"]
     missing = [c for c in cols if c not in dset.schema.names]
     if missing:
