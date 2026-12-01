@@ -21,9 +21,11 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "pytest-cov>=4", "ruff>=0.4", "mypy>=1.8", "types-PyYAML"]
+reports = ["reportlab==4.4.9"]
 
 [project.scripts]
 corrforecast = "corrforecast.pipeline.cli:main"
+saf-evaluate = "saf.evaluation.cli:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["saf", "src/corrforecast"]
