@@ -1,4 +1,45 @@
-# corrforecast
+# Testing stage
+
+This branch adds four evaluations around the team's correlation forecasts:
+forecast accuracy, equity-premium forecasting, market/cash trading, and long-only
+minimum-variance portfolios with hindsight benchmarks.
+
+- [Combined specification PDF](docs/evaluation_handoff.pdf)
+- [Editable specification](docs/evaluation_handoff.md)
+- [Input/output contracts](docs/evaluation_interface.json)
+- [Assumptions and required review](docs/evaluation_assumptions.json)
+- [Run instructions and real-data integration](docs/evaluation.md)
+- [Validation results and known limitations](docs/evaluation_validation.md)
+
+Each specification section explains the high-level process, inputs, outputs,
+detailed calculations, assumptions, and remaining work for the full S&P 500.
+The current implementation is tested with synthetic data and the upstream file
+formats. Actual S&P 500 validation, point-in-time membership/settlement handling,
+and full-history memory/runtime work remain pending.
+
+## Run the testing-stage demonstration
+
+```sh
+python -m pip install -e '.[dev,reports]'
+python -m saf.evaluation.cli \
+  --output-dir artifacts/testing_stage_demo \
+  --pdf artifacts/testing_stage_demo/report.pdf
+```
+
+Use an empty output directory for each experiment. The demo uses 20 simulated
+stocks and a synthetic market proxy; its smoothed forecast is a stand-in for the
+team's new method. Real data require `--team-run` and adjusted SPY prices as
+specified in the integration guide. Portfolio summaries include net Sharpe,
+volatility, drawdown, returns and turnover; forecast-only sections do not have a
+standalone portfolio Sharpe.
+
+Rebuild the specification PDF from its editable source:
+
+```sh
+python -m saf.evaluation.specification --output docs/evaluation_handoff.pdf
+```
+
+## Upstream correlation forecasting pipeline
 
 This package replicates **Bollerslev, Li & Tang (2026), *Forecasting and Managing Correlation
 Risks*, Management Science**. It also extends the paper from the 15-minute sampling grid to

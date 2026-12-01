@@ -1,0 +1,2 @@
+# Generated PDF exports are binary documents, even when their bytes look like text.
+*.pdf binary
