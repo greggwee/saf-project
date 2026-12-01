@@ -25,6 +25,7 @@ import pandas as pd
 from corrforecast.config import DenoiseConfig
 from corrforecast.data.loaders import DenoiseInputs, IntradayReader, load_denoise_inputs
 from corrforecast.realized.estimators import CovEstimator, build_estimator
+from corrforecast.realized.estimators.base import nan_mask_cov
 from corrforecast.realized.sampling import DayObservations
 from corrforecast.realized.store import DailyMatrixStore
 
@@ -100,6 +101,10 @@ def _estimate_day(
         rn = np.minimum(r, 0.0)
         cov = cov + np.outer(r, r)
         semicov = semicov + np.outer(rn, rn)
+    # spec §2.1: a stock without a positive daily variance has no usable data that day
+    dead = ~(np.diagonal(cov) > 0)
+    if dead.any():
+        cov, semicov = nan_mask_cov(cov, ~dead), nan_mask_cov(semicov, ~dead)
     return annualization * cov, annualization * semicov, diagnostics_frame(job.obs, est.diagnostics)
 
 

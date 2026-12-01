@@ -109,3 +109,28 @@ def test_diagnostics_file(synthetic_dir: Path, tmp_path: Path, name: str, fields
     assert (diag["granularity_s"] == 900).all() and (diag["n_returns"] == 26).all()
     meta = json.loads((store.root / "meta.json").read_text())
     assert meta["estimator"]["name"] == name and "git_rev" in meta
+
+
+def test_stocks_without_usable_data_are_nan(rng) -> None:
+    from corrforecast.realized.compute import _DayJob, _estimate_day
+    from corrforecast.realized.estimators import build_estimator
+    from corrforecast.realized.sampling import DayObservations
+
+    day = pd.Timestamp("2020-01-02")
+    ts = pd.date_range(day + pd.Timedelta("09:30:00"), day + pd.Timedelta("16:00:00"), freq="15min")
+    walk = np.exp(np.cumsum(rng.normal(0, 1e-3, (len(ts), 3)), axis=0))
+    fr = pd.concat(
+        [pd.DataFrame({"asset_id": a, "timestamp": ts, "price": walk[:, a]}) for a in range(3)]
+        + [
+            pd.DataFrame({"asset_id": 3, "timestamp": ts[-1:], "price": [3000.0]}),  # one price
+            pd.DataFrame({"asset_id": 4, "timestamp": ts, "price": 50.0}),  # constant all day
+        ]
+    )
+    obs = DayObservations.from_frame(day, fr, np.arange(5))
+    job = _DayJob(obs, np.array([0.01, -0.02, 0.0, np.nan, np.nan]))
+    rc = build_estimator("realized_cov", {})
+    cov, semi, _ = _estimate_day(rc, None, job, 252.0, True)
+    for m in (cov, semi):
+        assert np.isnan(m[3:]).all() and np.isnan(m[:, 3:]).all()
+        assert np.isfinite(m[:3, :3]).all()
+    assert (np.diag(cov)[:3] > 0).all()

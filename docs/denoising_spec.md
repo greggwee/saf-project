@@ -111,7 +111,9 @@ realized:
 Rules:
 
 - Symmetric, with a positive diagonal.
-- A stock with no usable data has an all‑NaN row and column; there is no other NaN.
+- A stock with no usable data has an all‑NaN row and column; there is no other NaN. After
+  the overnight term is added, a stock whose daily variance is not positive (for example a
+  constant price all day and no overnight return) counts as having no usable data.
 - Implied correlations lie in [−1, 1].
 - `realized_cov` and `bmn_factor` are PSD. `qmle_afx` may not be unless `psd: true`.
 
@@ -325,7 +327,7 @@ previous-tick returns r̃. Not denoised; the reference the other estimators are 
 | Param | Default | Meaning |
 |---|---|---|
 | `sampling` | `15min` | grid interval (never finer than the input), `native`, or `refresh` |
-| `min_obs` | 1 | fewer observations → stock is NaN that day |
+| `min_obs` | 2 | fewer observations → stock is NaN that day (one price gives no return) |
 
 ---
 

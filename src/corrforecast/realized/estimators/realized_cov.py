@@ -41,18 +41,18 @@ class RealizedCov(CovEstimator):
         input's own grid) or ``"refresh"`` for refresh-time sampling across the whole universe.
         A grid finer than the input is raised to the input's spacing.
     min_obs:
-        Assets with fewer raw observations that day are set to NaN.
+        Assets with fewer observations that day (at least 2: one price gives no return) are NaN.
     """
 
     name = "realized_cov"
     provides_semicov = True
 
-    def __init__(self, sampling: str = "15min", min_obs: int = 1):
+    def __init__(self, sampling: str = "15min", min_obs: int = 2):
         self.sampling = sampling
         self.min_obs = int(min_obs)
 
     def estimate(self, obs: DayObservations) -> DailyEstimate:
-        valid = obs.n_obs() >= max(self.min_obs, 1)
+        valid = obs.n_obs() >= max(self.min_obs, 2)  # one price gives no return
         if self.sampling == "refresh":
             idx = np.flatnonzero(valid)
             _, p = refresh_time_prices([obs.times[i] for i in idx], [obs.logp[i] for i in idx])
