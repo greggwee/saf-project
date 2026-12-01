@@ -60,3 +60,27 @@ def test_missing_session_gives_nan(panel):
     assert np.isnan(on[(1, D[2])]) and np.isnan(on[(2, D[2])])
     on2 = overnight_returns(daily_open_close(p)).set_index(["permno", "date"])[OVERNIGHT_COL]
     assert on2[(2, D[2])] == pytest.approx(np.log(52 / 51))          # without calendar: 2-day return
+
+
+def test_overnight_log_adjustment():
+    from saf.returns import overnight_log_adjustment
+    fac = np.array([10.0, 1.0, np.nan, 1.0, 0.0])
+    ret = np.array([0.0074, 0.02, 0.01, np.nan, 0.01])
+    retx = np.array([0.0074, 0.01, 0.01, 0.01, 0.01])
+    adj = overnight_log_adjustment(fac, ret, retx)
+    assert adj[0] == pytest.approx(np.log(10))                       # 10:1 split, no dividend
+    assert adj[1] == pytest.approx(np.log(1.02 / 1.01))              # dividend yield only
+    assert adj[2] == 0 and adj[3] == 0 and adj[4] == 0               # missing / invalid -> no adjustment
+
+
+def test_adjust_overnight_split_day(panel, tmp_path):
+    from saf.returns import ADJ_COL, adjust_overnight, load_overnight_adjustment
+    pd.DataFrame({"permno": [1, 1], "dlycaldt": [D[1], D[2]], "dlyret": [0.01, 0.02],
+                  "dlyretx": [0.01, 0.02], "dlyfacprc": [1.0, 7.0]}).to_parquet(tmp_path / "crsp_dsf_v2_2014.parquet")
+    adj = load_overnight_adjustment(tmp_path)
+    assert len(adj) == 1                                             # only the factor day is kept
+    on = adjust_overnight(overnight_returns(daily_open_close(panel)), adj).set_index(["permno", "date"])
+    assert on.loc[(1, D[2]), ADJ_COL] == pytest.approx(np.log(2 * 7 / 13))
+    assert on.loc[(1, D[1]), ADJ_COL] == pytest.approx(np.log(12 / 11))
+    out = attach_overnight(panel, on.reset_index())
+    assert out[ADJ_COL].notna().sum() == on[ADJ_COL].notna().sum()
