@@ -36,7 +36,8 @@ def _cmd_denoise(args: argparse.Namespace) -> int:
     from corrforecast.config import dump_config, load_config
     from corrforecast.realized.compute import compute_daily_matrices
 
-    cfg = load_config(args.config)
+    overrides = {"realized": {"n_jobs": args.n_jobs}} if args.n_jobs else None
+    cfg = load_config(args.config, overrides)
     cfg.run_dir.mkdir(parents=True, exist_ok=True)
     dump_config(cfg, cfg.run_dir / "config.resolved.yaml")
     store = compute_daily_matrices(cfg, overwrite=args.overwrite)
@@ -98,6 +99,9 @@ def build_parser() -> tuple[argparse.ArgumentParser, argparse._SubParsersAction]
     d.add_argument("config")
     d.add_argument(
         "--overwrite", action="store_true", help="recompute years that are already written"
+    )
+    d.add_argument(
+        "--n-jobs", type=int, default=None, help="worker processes (overrides realized.n_jobs)"
     )
     d.set_defaults(func=_cmd_denoise)
 

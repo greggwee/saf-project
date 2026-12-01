@@ -72,9 +72,9 @@ def test_cli_denoise_writes_run(synthetic_dir: Path, tmp_path: Path) -> None:
     }
     path = tmp_path / "cli_run.yaml"
     path.write_text(yaml.safe_dump(cfg))
-    assert main(["denoise", str(path)]) == 0
+    assert main(["denoise", str(path), "--n-jobs", "2"]) == 0
     run_dir = tmp_path / "artifacts" / "cli_run"
-    assert (run_dir / "config.resolved.yaml").exists()
+    assert "n_jobs: 2" in (run_dir / "config.resolved.yaml").read_text()
     store = DailyMatrixStore(run_dir / "daily")
     assert store.years() == [2001]
     _, cov = store.load("cov")
