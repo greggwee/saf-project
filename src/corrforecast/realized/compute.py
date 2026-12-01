@@ -14,8 +14,10 @@ itself if it provides one, else from ``realized.semicov_estimator``.
 from __future__ import annotations
 
 import logging
+import subprocess
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -29,10 +31,50 @@ from corrforecast.realized.store import DailyMatrixStore
 log = logging.getLogger(__name__)
 
 
+# docs/denoising_spec.md §2.3, in the order of the diagnostics files
+DIAGNOSTIC_FIELDS = (
+    "n_returns",
+    "granularity_s",
+    "noise_var",
+    "noise_share",
+    "at_boundary",
+    "psd",
+    "n_factors",
+    "k_n",
+)
+_INT_FIELDS = ("n_returns", "n_factors", "k_n")
+_BOOL_FIELDS = ("at_boundary", "psd")
+
+
 @dataclass
 class _DayJob:
     obs: DayObservations
     overnight: np.ndarray
+
+
+def diagnostics_frame(obs: DayObservations, diagnostics: dict[str, Any]) -> pd.DataFrame:
+    """One row per asset with intraday data that day: ``date, asset_id`` + the §2.3 fields.
+
+    Estimator diagnostics are scalars (per day, repeated) or arrays aligned with ``obs.assets``.
+    """
+    has = obs.n_obs() > 0
+    out: dict[str, Any] = {
+        "date": np.full(int(has.sum()), np.datetime64(obs.date.date(), "D")),
+        "asset_id": obs.assets[has],
+    }
+    for k in DIAGNOSTIC_FIELDS:
+        if k not in diagnostics:
+            continue
+        v = np.asarray(diagnostics[k], dtype=float)
+        out[k] = v[has] if v.ndim == 1 and len(v) == obs.n_assets else np.full(int(has.sum()), v)
+    df = pd.DataFrame(out)
+    for k in _INT_FIELDS:
+        if k in df:
+            df[k] = df[k].round().astype("Int64")
+    for k in _BOOL_FIELDS:
+        if k in df:
+            df[k] = df[k].astype("boolean")
+    return df
 
 
 def _estimate_day(
@@ -41,7 +83,7 @@ def _estimate_day(
     job: _DayJob,
     annualization: float,
     include_overnight: bool,
-) -> tuple[np.ndarray, np.ndarray]:
+) -> tuple[np.ndarray, np.ndarray, pd.DataFrame]:
     est = main.estimate(job.obs)
     cov = est.cov
     semicov = est.semicov_neg
@@ -58,7 +100,16 @@ def _estimate_day(
         rn = np.minimum(r, 0.0)
         cov = cov + np.outer(r, r)
         semicov = semicov + np.outer(rn, rn)
-    return annualization * cov, annualization * semicov
+    return annualization * cov, annualization * semicov, diagnostics_frame(job.obs, est.diagnostics)
+
+
+def _git_rev() -> str:
+    try:
+        return subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], text=True, stderr=subprocess.DEVNULL
+        ).strip()
+    except Exception:
+        return "unknown"
 
 
 class _Worker:
@@ -75,7 +126,7 @@ class _Worker:
             )
         )
 
-    def __call__(self, job: _DayJob) -> tuple[np.ndarray, np.ndarray]:
+    def __call__(self, job: _DayJob) -> tuple[np.ndarray, np.ndarray, pd.DataFrame]:
         return _estimate_day(
             self.main,
             self.semi,
@@ -99,6 +150,7 @@ def compute_daily_matrices(
             "semicov_estimator": cfg.realized.semicov_estimator.model_dump(),
             "include_overnight": cfg.realized.include_overnight,
             "annualization": cfg.realized.annualization,
+            "git_rev": _git_rev(),
         },
     )
     reader = IntradayReader.from_config(cfg.data, inputs.assets)
@@ -127,8 +179,9 @@ def compute_daily_matrices(
             )
             cov = np.stack([r[0] for r in results])
             semi = np.stack([r[1] for r in results])
+            diag = pd.concat([r[2] for r in results], ignore_index=True)
             store.write_year(
-                int(year), pd.DatetimeIndex(ydays.values), {"cov": cov, "semicov": semi}
+                int(year), pd.DatetimeIndex(ydays.values), {"cov": cov, "semicov": semi}, diag
             )
             log.info("wrote daily matrices for %d (%d days)", year, len(ydays))
     finally:

@@ -6,10 +6,11 @@ Layout (one directory per run stage)::
     <root>/meta.json               estimator configuration and provenance
     <root>/<kind>/<year>.npy       float32 array (n_days, N, N), memory-mappable
     <root>/dates/<year>.npy        datetime64[D] array (n_days,)
+    <root>/diagnostics/<year>.parquet  one row per (date, asset_id) with estimator diagnostics
 
 ``kind`` is ``cov`` (daily realized covariance incl. overnight, annualised) or
 ``semicov`` (negative realized semicovariance).  Years are written atomically so
-an interrupted run can resume.
+an interrupted run can resume (the dates file is written last and marks a complete year).
 """
 
 from __future__ import annotations
@@ -42,13 +43,25 @@ class DailyMatrixStore:
         with open(self.root / "meta.json", "w") as fh:
             json.dump(meta, fh, indent=2, default=str)
 
-    def write_year(self, year: int, dates: pd.DatetimeIndex, mats: dict[str, np.ndarray]) -> None:
+    def write_year(
+        self,
+        year: int,
+        dates: pd.DatetimeIndex,
+        mats: dict[str, np.ndarray],
+        diagnostics: pd.DataFrame | None = None,
+    ) -> None:
         for kind, arr in mats.items():
             d = self.root / kind
             d.mkdir(exist_ok=True)
             tmp = d / f".{year}.tmp.npy"
             np.save(tmp, arr.astype(np.float32))
             os.replace(tmp, d / f"{year}.npy")
+        if diagnostics is not None:
+            d = self.root / "diagnostics"
+            d.mkdir(exist_ok=True)
+            tmp = d / f".{year}.tmp.parquet"
+            diagnostics.to_parquet(tmp, index=False)
+            os.replace(tmp, d / f"{year}.parquet")
         (self.root / "dates").mkdir(exist_ok=True)
         tmp = self.root / "dates" / f".{year}.tmp.npy"
         np.save(tmp, np.asarray(dates.values, dtype="datetime64[D]"))
@@ -103,3 +116,10 @@ class DailyMatrixStore:
             n = len(self.assets)
             return pd.DatetimeIndex([]), np.empty((0, n, n))
         return pd.DatetimeIndex(np.concatenate([d.values for d in ds_])), np.concatenate(arrs)
+
+    def load_diagnostics(self, years: list[int] | None = None) -> pd.DataFrame:
+        """Diagnostics rows (``date, asset_id`` + estimator fields) for ``years`` (default: all)."""
+        d = self.root / "diagnostics"
+        ys = self.years() if years is None else years
+        parts = [pd.read_parquet(d / f"{y}.parquet") for y in ys if (d / f"{y}.parquet").exists()]
+        return pd.concat(parts, ignore_index=True) if parts else pd.DataFrame()

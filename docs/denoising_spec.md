@@ -116,8 +116,8 @@ Example (3 stocks, illustrative):
 | `dates/<year>.npy` | datetime64[D][n_days] |
 | `cov/<year>.npy` | float32[n_days, N, N] = 252 · (intraday `cov` + r_on r_onᵀ) |
 | `semicov/<year>.npy` | float32[n_days, N, N] = 252 · (intraday `semicov_neg` + r_on⁻ r_on⁻ᵀ), where r_on⁻ = min(r_on, 0) |
-| `diagnostics/<year>.parquet` | one row per (date, asset_id) with the fields in §2.3 |
-| `meta.json` | estimator name and params, semicov estimator, overnight flag, annualisation |
+| `diagnostics/<year>.parquet` | one row per (date, asset_id) with intraday data that day, with the fields in §2.3 that the estimator reports (`DailyMatrixStore.load_diagnostics`) |
+| `meta.json` | estimator name and params, semicov estimator, overnight flag, annualisation, git revision |
 
 Downstream code reads only `cov` and `semicov`. Correlation = cov_ij / √(cov_ii · cov_jj).
 

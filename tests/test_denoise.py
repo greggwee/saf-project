@@ -1,5 +1,6 @@
 """The denoising step end to end on synthetic data that satisfies the data contract."""
 
+import json
 from pathlib import Path
 
 import numpy as np
@@ -80,3 +81,31 @@ def test_cli_denoise_writes_run(synthetic_dir: Path, tmp_path: Path) -> None:
     # BMN is PSD and the overnight term is PSD (up to float32 storage rounding)
     eig = np.linalg.eigvalsh(cov.astype(float))
     assert (eig.min(axis=1) > -1e-6 * eig.max(axis=1)).all()
+
+
+@pytest.mark.parametrize(
+    ("name", "fields"),
+    [
+        ("realized_cov", {"n_returns", "granularity_s"}),
+        (
+            "qmle_afx",
+            {"n_returns", "granularity_s", "noise_var", "noise_share", "at_boundary", "psd"},
+        ),
+        ("bmn_factor", {"n_returns", "granularity_s", "n_factors", "k_n"}),
+    ],
+)
+def test_diagnostics_file(synthetic_dir: Path, tmp_path: Path, name: str, fields: set) -> None:
+    cfg = make_config(
+        synthetic_dir,
+        tmp_path,
+        data={"end": "2001-02-28"},
+        realized={"estimator": {"name": name, "params": {}}},
+    )
+    store = compute_daily_matrices(cfg)
+    diag = store.load_diagnostics()
+    assert set(diag.columns) == {"date", "asset_id"} | fields
+    assert len(diag) == len(store.dates()) * len(store.assets)  # synthetic: every asset every day
+    assert diag.set_index(["date", "asset_id"]).index.is_unique
+    assert (diag["granularity_s"] == 900).all() and (diag["n_returns"] == 26).all()
+    meta = json.loads((store.root / "meta.json").read_text())
+    assert meta["estimator"]["name"] == name and "git_rev" in meta

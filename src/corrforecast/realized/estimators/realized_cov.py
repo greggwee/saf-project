@@ -19,6 +19,7 @@ from corrforecast.realized.estimators.base import (
 )
 from corrforecast.realized.sampling import (
     DayObservations,
+    detect_granularity,
     grid_returns,
     refresh_time_prices,
     sampling_interval,
@@ -64,5 +65,5 @@ class RealizedCov(CovEstimator):
         return DailyEstimate(
             cov=nan_mask_cov(cov, valid),
             semicov_neg=nan_mask_cov(semi, valid),
-            diagnostics={"n_returns": r.shape[0]},
+            diagnostics={"n_returns": r.shape[0], "granularity_s": detect_granularity(obs)},
         )
