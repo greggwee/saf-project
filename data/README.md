@@ -13,6 +13,7 @@ folders, so run them from the repo root without path arguments (after `pip insta
 | `ff/` | `ff_factors_daily.parquet`, `ff_factors_monthly.parquet` | `scripts/pull_wrds.py` | no |
 | `fred/` | `gnp_deflator.csv` (GNPDEF, quarterly) for `oscore` | `scripts/pull_wrds.py` | no |
 | `taq/` | `wrds_15min/`: TAQ NBBO midquotes on the 15-min grid, one parquet per month, same schema 2008-2026 (2008-2017 converted from the teammate's grid, `map_source = "teammate"`; reports `CONVERT_REPORT.md`, `CONVERT_REPORT_CHECKS.md`); `wrds_opens/`: 09:30 opens only, 2008-2017; `databento_mid15m/`: Databento alternative, one parquet per PERMNO | `scripts/data_getter.py` (`modal_app.py` on Modal), `scripts/convert_teammate.py` + `scripts/check_teammate_conversion.py`, `scripts/fetch_sp500_pit_15m.py` | no |
+| `features/` | `daily/YYYY-MM.npz` (daily returns + kept mask, internal), `chars_YYYY-MM.parquet` (stock-month characteristics), `pairs_YYYY-MM.parquet` (pair-month features, target, weights), `folds.csv`, `build_log.csv`, `BUILD_REPORT.md` | `scripts/build_features.py`, `scripts/check_features.py` | no |
 | `meta/` | `manifest.csv` (exact SQL, rows, time per file), `_schemas.txt`, `README.md` (pull summary), `CHECKS.md` + `checks_monthly.csv` | `scripts/pull_wrds.py` | no |
 
 ## Rebuild
@@ -39,3 +40,20 @@ python data/scripts/data_getter.py --overnight-only
 
 Credentials come from `WRDS_PASSWORD` or `~/.pgpass` (never a prompt); Databento from
 `DATABENTO_API_KEY` or `data/scripts/.env` (gitignored).
+
+## Feature panel (pair-month)
+
+```bash
+python data/scripts/adjust_overnight.py          # overnight over 2008-2026 + CRSP split/dividend adjustment
+                                                 # -> taq/wrds_15min/adjusted/ (~8 min)
+python data/scripts/build_features.py --start 2019-01 --end 2019-12   # pilot year (~1 min)
+python data/scripts/build_features.py            # 2008-01 -> 2026-05 (~6 min + ~6 min daily blocks once)
+python data/scripts/check_features.py            # -> features/BUILD_REPORT.md
+```
+
+`pairs_YYYY-MM.parquet` holds one row per pair i < j of the S&P 500 members at the last session of
+month t with a target: the 25 raw features (RC, RCneg, FRC for d/w/m; ExpRC, ExpRCneg, ExpScRC,
+ExpScRCneg for d/w/m/q), `target_RC_next` (RC_m of month t+1), `w_vw`, `mcap_i/j` (ME at tau,
+$ thousands), `hist_days_min` (kept sessions in the 500-session window, min over the pair) and
+`n_days_month`. Features are stored raw; standardise per fold with `saf.folds.standardize`.
+
