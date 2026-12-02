@@ -17,8 +17,8 @@ if str(ROOT) not in sys.path:
 
 import pandas as pd  # noqa: E402
 
-from saf.report import (ABLATION_NOTES, HYPERPARAMETER_NOTES, OOS_NOTES, SELECTION_NOTES,  # noqa: E402
-                        number_macros,
+from saf.report import (ABLATION_NOTES, HYPERPARAMETER_NOTES, OOS_NOTES, OOS_SHORT_NOTES, SELECTION_NOTES,  # noqa: E402
+                        fmt_p, number_macros,
                         SUBPERIOD_NOTES, ablation_table, hyperparameter_table, latex_table, model_notes,
                         oos_table, selection_table, subperiod_table)
 
@@ -43,9 +43,16 @@ def main():
     full = oos_table(oos)
     write(out / "oos.tex", full,
           [("label", "Model", None), ("R2_EW_pct", f"{R2} EW (\\%)", "{:.2f}"),
-           ("R2_VW_pct", f"{R2} VW (\\%)", "{:.2f}"), ("DM_stat", "DM", "{:.2f}"), ("DM_p", "$p$ (HAC)", "{:.3f}"),
-           ("BLT_DM_EW", "DM (BLT)", "{:.2f}"), ("BLT_DM_EW_p", "$p$ (BLT)", "{:.3f}"), ("T", "$T$", "{:.0f}")],
+           ("R2_VW_pct", f"{R2} VW (\\%)", "{:.2f}"), ("DM_stat", "DM", "{:.2f}"), ("DM_p", "$p$ (HAC)", fmt_p),
+           ("BLT_DM_EW", "DM (BLT)", "{:.2f}"), ("BLT_DM_EW_p", "$p$ (BLT)", fmt_p), ("T", "$T$", "{:.0f}")],
           [model_notes(full["model"])] + OOS_NOTES)
+    short = full[~full["model"].isin(["sector_block"])].copy()      # the short paper's table
+    short["label"] = short["label"].replace({"Selected per window": "Selected", "BLT lasso (replication)": "BLT lasso",
+                                             "Leg 2 only, no regime": "Leg 2", "Leg 1 only, no regime": "Leg 1"})
+    write(out / "oos_compact.tex", short,
+          [("label", "Model", None), ("R2_EW_pct", f"{R2} EW (\\%)", "{:.2f}"),
+           ("R2_VW_pct", f"{R2} VW (\\%)", "{:.2f}"), ("DM_stat", "DM", "{:.2f}"), ("DM_p", "$p$", fmt_p)],
+          OOS_SHORT_NOTES)
     sub = subperiod_table(oos)
     write(out / "oos_subperiods.tex", sub,
           [("label", "Model", None), ("period", "Period", None), ("R2_EW_pct", f"{R2} EW (\\%)", "{:.2f}"),

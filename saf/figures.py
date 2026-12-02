@@ -127,7 +127,7 @@ def cumulative_loss_figure(monthly: pd.DataFrame, models=("corrlib", "blt_lasso"
     _style()
     m = monthly.copy()
     t = pd.PeriodIndex(pd.to_datetime(m["t"]), freq="M") + 1               # target month
-    fig, ax = plt.subplots(figsize=(7.2, 3.2))
+    fig, ax = plt.subplots(figsize=(7.2, 2.6))
     ax.axhline(0, color=INK2, linewidth=0.8)
     ends = []
     for k in models:

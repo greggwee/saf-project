@@ -18,10 +18,17 @@ def latex_escape(x):
 
 
 def fmt(v, spec):
-    """Format one value: ``spec`` is a format string ("{:.3f}") or None for text; NaN -> "--"."""
+    """Format one value: ``spec`` is a format string ("{:.3f}"), a function, or None for text; NaN -> "--"."""
     if v is None or (isinstance(v, float) and np.isnan(v)):
         return "--"
+    if callable(spec):
+        return spec(v)
     return spec.format(v) if spec else latex_escape(v)
+
+
+def fmt_p(v):
+    """A p-value: three decimals, "<0.001" below that."""
+    return "<0.001" if v < 0.001 else f"{v:.3f}"
 
 
 def latex_table(df, columns, source, caption=None, label=None, notes=None, escape_headers=True, align=None):
@@ -133,6 +140,18 @@ OOS_NOTES = [
     r" $p$-value; it treats stocks as independent and so overstates significance."
     r" \emph{$T$}: number of out-of-sample (test) months.",
     DEF_PROJ,
+]
+
+
+OOS_SHORT_NOTES = [
+    r"\textbf{Rows.} \emph{Selected}: the model chosen on each window's validation year. \emph{BLT lasso}: one"
+    r" pooled lasso on the 25 features (our replication of BLT). \emph{Leg 2} / \emph{Leg 1}: best local linear"
+    r" model tree / best tree ensemble, without regimes. \emph{HMM +}: the same legs fitted separately in each"
+    r" regime. \emph{Persistence}: this month's correlation.",
+    r"\textbf{Columns.} $R^2_{\mathrm{rel}}$: share of HAR's squared Frobenius error removed, in \%"
+    r" ($>0$: better than HAR); EW = every pair equally, VW = pairs weighted by market caps. \emph{DM}:"
+    r" Diebold--Mariano statistic on the monthly loss difference to HAR (negative: lower loss), with its"
+    r" one-sided HAC $p$-value. All forecasts are projected to valid correlation matrices.",
 ]
 
 
