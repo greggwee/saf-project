@@ -1,9 +1,12 @@
-"""Leg 2: per-state model tree on Z, then penalized tanh-link regressions per leaf.
+"""Leg 2: per-state model tree on the feature space, then penalized tanh-link regressions per leaf.
 
-Within each state s (time cluster D_s): a `ModelTree` partition of the split
-variables, then f_l(x) = tanh(θ_l · [1, x̃]) fitted jointly across the leaves
-under P(λ; θ) (cross-leaf variance + per-leaf elastic net). x̃ are the 25
-features standardised with train-window moments shared by every state.
+Within each state s (time cluster D_s): a `ModelTree` partition of the 25 features x
+(raw values; `split_on="characteristics"` splits on the pair characteristics Z instead,
+the v3 design), then f_l(x) = tanh(θ_l · [1, x̃]) fitted jointly across the leaves
+under P(λ; θ) (cross-leaf variance + per-leaf elastic net), optionally subject to the
+PSD constraint on every training month's predicted correlation matrix (`psd=True`,
+augmented Lagrangian, `penalty.psd`). x̃ are the 25 features standardised with
+train-window moments shared by every state.
 Per-leaf (λ_l, ρ_l) are tuned in one coordinate pass on the inner walk-forward
 folds (HMM refitted per fold), within a time budget; leaves not reached keep
 the shared values.
@@ -20,6 +23,7 @@ import pandas as pd
 from ..grouping import ModelTree, Partition, SingleLeaf, build_split_vars, split_var_names
 from ..names import CLIP
 from ..penalty import Penalty
+from ..penalty.psd import PSDConstraint, psd_months
 from ..regime.context import RegimeContext
 from ..sampling import subsample_pairs
 from .base import Standardizer, clip, month_chunks, origin_ordinals, pair_codes
@@ -27,7 +31,8 @@ from .nls import LeafData, LeafProblem, _f, fit_leaves
 
 log = logging.getLogger(__name__)
 
-LAM_GRID = (0.0, 1e-3, 1e-2, 1e-1, 1.0, 10.0, 100.0)
+LAM_GRID = (0.0, 1e-5, 1e-4, 1e-3, 1e-2, 1e-1)
+SPLIT_ON = ("features", "characteristics")
 RHO_GRID = (0.0, 0.2, 0.5, 0.8, 1.0)
 
 
@@ -46,7 +51,11 @@ class LocalLinearTree:
                  lam_grid=LAM_GRID, rho_grid=RHO_GRID, split_alpha: float = 1e-3, n_bins: int = 32,
                  max_train_pairs: int | None = None, min_pairs_per_pool: int = 500,
                  chunk_months: int = 12, seed: int = 0, max_iter: int = 100, prune: bool = True,
-                 min_rel_gain: float = 1e-4):
+                 min_rel_gain: float = 1e-4, split_on: str = "features", psd: bool = False,
+                 psd_max_assets: int | None = 150, psd_eps: float = 1e-6, psd_mu: float = 10.0,
+                 psd_outer: int = 10, psd_tol: float = 1e-4):
+        if split_on not in SPLIT_ON:
+            raise ValueError(f"split_on must be one of {SPLIT_ON}")
         self.max_leaves, self.min_leaf_pairs, self.min_leaf_months = max_leaves, min_leaf_pairs, min_leaf_months
         self.lam_var, self.lam, self.rho, self.link = lam_var, lam, rho, link
         self.per_leaf_penalty, self.per_leaf_budget_s = per_leaf_penalty, per_leaf_budget_s
@@ -55,11 +64,23 @@ class LocalLinearTree:
         self.max_train_pairs, self.min_pairs_per_pool = max_train_pairs, min_pairs_per_pool
         self.chunk_months, self.seed, self.max_iter = chunk_months, seed, max_iter
         self.prune, self.min_rel_gain = prune, min_rel_gain      # prune=False forces growth (tests)
+        self.split_on, self.psd, self.psd_max_assets, self.psd_eps = split_on, psd, psd_max_assets, psd_eps
+        self.psd_mu, self.psd_outer, self.psd_tol = psd_mu, psd_outer, psd_tol
 
     @property
     def convex(self) -> bool:
-        """Identity link: the leaf fit is convex, so cross-window warm starts are allowed."""
-        return self.link == "identity"
+        """Identity link without the PSD constraint: the leaf fit is a convex problem solved to
+        its unique optimum, so cross-window warm starts are allowed. (With `psd=True` the
+        identity-link problem is still convex, but the augmented-Lagrangian iterates depend on
+        the start, so it never warm-starts.)"""
+        return self.link == "identity" and not self.psd
+
+    def split_matrix(self, X: pd.DataFrame, Z: pd.DataFrame) -> np.ndarray:
+        """The variables the tree splits on, in the order of `split_names_`: the raw features
+        (default) or the symmetric pair characteristics built from Z."""
+        if self.split_on == "features":
+            return X[self.split_names_].to_numpy(np.float64)
+        return build_split_vars(Z, self.split_names_)
 
     # ------------------------------------------------------------------ fit
     def fit(self, X: pd.DataFrame, y: pd.Series, Z: pd.DataFrame, ctx: RegimeContext,
@@ -73,12 +94,13 @@ class LocalLinearTree:
         yv = y.to_numpy(np.float64)
         self.std_ = Standardizer().fit(X.to_numpy(np.float64))
         F = self.std_.design(X.to_numpy(np.float64))
-        self.split_names_ = split_var_names(list(Z.columns))
-        S = build_split_vars(Z, self.split_names_)
+        self.split_names_ = list(X.columns) if self.split_on == "features" else split_var_names(list(Z.columns))
+        S = self.split_matrix(X, Z)
         W = ctx.clusters.fit_weights(origin)
         zt = np.arctanh(np.clip(yv, -CLIP, CLIP))
         trees, self.theta_, self.leaf_sizes_, self.lam_l_, self.rho_l_ = [], [], [], [], []
         self.per_leaf_status_ = []
+        self.psd_report_ = []
         deadline = None if self.per_leaf_budget_s is None else t0 + self.per_leaf_budget_s
         for s in range(ctx.n_states):
             ws = W[:, s]
@@ -110,9 +132,16 @@ class LocalLinearTree:
             init = None
             if warm_start is not None and s < len(warm_start) and np.shape(warm_start[s]) == (L, F.shape[1]):
                 init = warm_start[s]
+            psd = None
+            if self.psd:
+                months = psd_months(F, leaf_all, X.index, ws > 0, self.psd_max_assets, self.seed + s)
+                psd = PSDConstraint(months, mu=self.psd_mu, eps=self.psd_eps, max_outer=self.psd_outer,
+                                    tol=self.psd_tol)
             theta, prob = fit_leaves(F[rows], yv[rows], leaf_all[rows], L,
                                      Penalty(self.lam_var, lam_l, rho_l), self.link, w=ws[rows], init=init,
-                                     max_iter=self.max_iter)
+                                     max_iter=self.max_iter, psd=psd)
+            if psd is not None:
+                self.psd_report_.append({"state": s, **psd.report_})
             self.theta_.append(theta)
             self.leaf_sizes_.append(prob.n_l)
             self.lam_l_.append(lam_l); self.rho_l_.append(rho_l)
@@ -181,7 +210,7 @@ class LocalLinearTree:
         origin = origin_ordinals(X.index)
         out = np.zeros(len(X))
         Xv = X.to_numpy(np.float64)
-        S_all = build_split_vars(Z, self.split_names_)
+        S_all = self.split_matrix(X, Z)
         for m in month_chunks(origin, self.chunk_months):
             F = self.std_.design(Xv[m])
             S = S_all[m]
@@ -197,9 +226,10 @@ class LocalLinearTree:
             out[m] = acc
         return pd.Series(clip(out), index=X.index, name="leg2")
 
-    def leaves(self, Z: pd.DataFrame, X_index: pd.MultiIndex, ctx: RegimeContext) -> np.ndarray:
-        state = ctx.clusters.state.reindex(origin_ordinals(X_index)).to_numpy()
-        return self.partition_.leaves(build_split_vars(Z, self.split_names_), state)
+    def leaves(self, X: pd.DataFrame, Z: pd.DataFrame, ctx: RegimeContext) -> np.ndarray:
+        """Leaf of every row (within its month's state)."""
+        state = ctx.clusters.state.reindex(origin_ordinals(X.index)).to_numpy()
+        return self.partition_.leaves(self.split_matrix(X, Z), state)
 
     # ------------------------------------------------------------------ reporting
     def coef_table(self, feature_names) -> pd.DataFrame:

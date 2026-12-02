@@ -1,13 +1,18 @@
 """Model tree on the split variables, chosen by leaf-regression loss (SPEC grouping/).
 
+Leg 2 passes the 25 features x as split variables (the tree partitions the feature space);
+`split_on="characteristics"` passes the pair characteristics instead.
+
 CART criterion: a candidate split is scored by the reduction in the leaves'
 penalized ridge loss on the Fisher-z target, computed from running sums of
 XᵀWX and XᵀWy over the sorted (binned) values of each split variable.
 The tree grows best-first to `max_leaves`; then it is pruned bottom-up by the
 loss of the leaf ridges on the inner walk-forward folds: a split is kept only
 if its children's check-fold loss is lower than their parent's.
-Minimum leaf size: `min_leaf_pairs` distinct pairs and `min_leaf_months`
-distinct target months.
+Minimum leaf size: `min_leaf_pairs` distinct pairs, `min_leaf_months`
+distinct target months, and `min_leaf_pairs × min_leaf_months` rows (weighted). The row floor
+matters when splitting on time-varying features: a feature split can put rows of almost every
+pair in a leaf while the leaf holds few of their months.
 """
 from __future__ import annotations
 
@@ -149,9 +154,14 @@ class ModelTree:
                  (ml >= self.min_leaf_months) & (mr >= self.min_leaf_months)
             if not ok.any():
                 continue
-            A, b, yy = _bin_stats(self.F_[rows], self.z_[rows], w, bins, B)
             nb = np.bincount(bins, weights=w, minlength=B)
-            cA, cb, cy, cn = np.cumsum(A, 0), np.cumsum(b, 0), np.cumsum(yy), np.cumsum(nb)
+            cn = np.cumsum(nb)
+            min_rows = self.min_leaf_pairs * self.min_leaf_months
+            ok &= (cn[:-1] >= min_rows) & (cn[-1] - cn[:-1] >= min_rows)
+            if not ok.any():
+                continue
+            A, b, yy = _bin_stats(self.F_[rows], self.z_[rows], w, bins, B)
+            cA, cb, cy = np.cumsum(A, 0), np.cumsum(b, 0), np.cumsum(yy)
             for k in np.flatnonzero(ok):
                 ll, _ = ridge_loss(cA[k], cb[k], cy[k], self.alpha * max(cn[k], 1.0))
                 lr, _ = ridge_loss(cA[-1] - cA[k], cb[-1] - cb[k], cy[-1] - cy[k],
