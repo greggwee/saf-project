@@ -148,10 +148,22 @@ OOS_SHORT_NOTES = [
     r" pooled lasso on the 25 features (our replication of BLT). \emph{Leg 2} / \emph{Leg 1}: best local linear"
     r" model tree / best tree ensemble, without regimes. \emph{HMM +}: the same legs fitted separately in each"
     r" regime. \emph{Persistence}: this month's correlation.",
-    r"\textbf{Columns.} $R^2_{\mathrm{rel}}$: share of HAR's squared Frobenius error removed, in \%"
-    r" ($>0$: better than HAR); EW = every pair equally, VW = pairs weighted by market caps. \emph{DM}:"
+    r"\textbf{Columns.} \emph{EW}, \emph{VW}: $R^2_{\mathrm{rel}}$, the share of HAR's squared Frobenius error"
+    r" removed, in \% ($>0$: better than HAR), with every pair equal (EW) or pairs weighted by market caps (VW). \emph{DM}:"
     r" Diebold--Mariano statistic on the monthly loss difference to HAR (negative: lower loss), with its"
     r" one-sided HAC $p$-value. All forecasts are projected to valid correlation matrices.",
+]
+
+
+ABLATION_SHORT_LABELS = {"hmm": "HMM regimes", "tree": "Feature-space tree", "var": "Cross-leaf shrinkage",
+                         "enet": "Elastic net", "link": "tanh link", "per_leaf": "Per-leaf tuning",
+                         "psd": "PSD constraint", "leg1": "Leg 1 (GBT/RF)", "leg2": "Leg 2 (local linear)"}
+
+ABLATION_SHORT_NOTES = [
+    r"\textbf{Columns.} \emph{Gain}: best validation $R^2_{\mathrm{rel}}$ with the component on minus with it"
+    r" off, averaged over windows (percentage points). \emph{CW $p$}: one-sided Clark--West test on the test"
+    r" months, best configuration with the component against the same one without it. \emph{Kept}: share of"
+    r" windows whose selected model uses it.",
 ]
 
 

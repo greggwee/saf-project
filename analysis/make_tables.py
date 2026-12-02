@@ -17,7 +17,7 @@ if str(ROOT) not in sys.path:
 
 import pandas as pd  # noqa: E402
 
-from saf.report import (ABLATION_NOTES, HYPERPARAMETER_NOTES, OOS_NOTES, OOS_SHORT_NOTES, SELECTION_NOTES,  # noqa: E402
+from saf.report import (ABLATION_NOTES, ABLATION_SHORT_LABELS, ABLATION_SHORT_NOTES, HYPERPARAMETER_NOTES, OOS_NOTES, OOS_SHORT_NOTES, SELECTION_NOTES,  # noqa: E402
                         fmt_p, number_macros,
                         SUBPERIOD_NOTES, ablation_table, hyperparameter_table, latex_table, model_notes,
                         oos_table, selection_table, subperiod_table)
@@ -50,8 +50,8 @@ def main():
     short["label"] = short["label"].replace({"Selected per window": "Selected", "BLT lasso (replication)": "BLT lasso",
                                              "Leg 2 only, no regime": "Leg 2", "Leg 1 only, no regime": "Leg 1"})
     write(out / "oos_compact.tex", short,
-          [("label", "Model", None), ("R2_EW_pct", f"{R2} EW (\\%)", "{:.2f}"),
-           ("R2_VW_pct", f"{R2} VW (\\%)", "{:.2f}"), ("DM_stat", "DM", "{:.2f}"), ("DM_p", "$p$", fmt_p)],
+          [("label", "Model", None), ("R2_EW_pct", "EW", "{:.2f}"),
+           ("R2_VW_pct", "VW", "{:.2f}"), ("DM_stat", "DM", "{:.2f}"), ("DM_p", "$p$", fmt_p)],
           OOS_SHORT_NOTES)
     sub = subperiod_table(oos)
     write(out / "oos_subperiods.tex", sub,
@@ -70,8 +70,14 @@ def main():
         write(out / "ablation.tex", ab,
               [("label", "Component", None), ("best_on_pct", "Best on (\\%)", "{:.2f}"),
                ("best_off_pct", "Best off (\\%)", "{:.2f}"), ("diff_pct", "Gain (pp)", "{:.2f}"),
-               ("cw_p_value", "CW $p$", "{:.3f}"), ("kept_share", "Kept", "{:.2f}")],
+               ("cw_p_value", "CW $p$", fmt_p), ("kept_share", "Kept", "{:.2f}")],
               ABLATION_NOTES)
+        ab["short"] = ab["component"].map(lambda c: ABLATION_SHORT_LABELS.get(c, c))
+        ab["kept_pct"] = 100 * ab["kept_share"]
+        write(out / "ablation_compact.tex", ab,
+              [("short", "Component", None), ("diff_pct", "Gain (pp)", "{:.2f}"), ("cw_p_value", "CW $p$", fmt_p),
+               ("kept_pct", "Kept (\\%)", "{:.0f}")],
+              ABLATION_SHORT_NOTES)
     if (res / "hyperparameters.csv").exists():
         hp = hyperparameter_table(pd.read_csv(res / "hyperparameters.csv", dtype={"value": str}))
         write(out / "hyperparameters.tex", hp,

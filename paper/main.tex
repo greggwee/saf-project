@@ -51,7 +51,6 @@ with one pooled lasso on 25 correlation features. We replicate it and relax thre
   the other leaves; a tree ensemble is the second, non-parametric leg.
   \item \textbf{Valid matrices in training.} A forecast must be a correlation matrix. The local models
   can be trained subject to this positive semidefinite (PSD) constraint, not only repaired afterwards.
-  \item \textbf{Finer rolling scheme.} 48/12/6 months (train/validation/test), moving every 6 months.
 \end{enumerate}
 
 \section{Data and features}
@@ -63,8 +62,8 @@ $\mathrm{RC}_{ij,t}$ is the correlation of the month's average covariance; the t
 $Y_{ij,t}=\mathrm{RC}_{ij,t+1}$. The 25 features $x_{ij,t}$ are BLT's: HAR-style correlations and
 negative semicorrelations over a day, week and month \citep{corsi2009}, factor-implied correlations,
 and exponentially weighted correlations, raw and sector-averaged. Features are standardised with
-training moments only. The 23 windows' test blocks tile 2015-01 to 2026-06 (\res{T} months);
-everything is fitted on train, tuned on validation and applied to test without refitting.
+training moments only. Rolling windows of 48/12/6 months (train/validation/test) move by 6 months;
+their test blocks tile 2015-01 to 2026-06 (\res{T} months), and nothing is refitted on test.
 
 \section{Model}
 \textbf{Regimes.} With $\bar\rho_d$ the average pair correlation on day $d$,
@@ -105,18 +104,26 @@ We test against HAR with Diebold--Mariano \citep{dm1995} on the monthly loss dif
 $\lVert\hat Y_t-Y_t\rVert_F^2-\lVert\hat Y^{\mathrm{HAR}}_t-Y_t\rVert_F^2$, with a Newey--West
 standard error \citep{nw1987}; one number per month absorbs the dependence across pairs.
 
-\begin{table}[h]
-  \centering\small
-  % analysis/make_tables.py -> tables/oos_compact.tex
-  \caption{Out-of-sample accuracy against HAR, 2015-01 to 2026-06.}
-  \label{tab:oos}
-  \gentable{oos_compact}
+\begin{table}[t]
+  \footnotesize\setlength{\tabcolsep}{4pt}
+  \begin{minipage}[t]{0.55\linewidth}\centering
+    % analysis/make_tables.py -> tables/oos_compact.tex
+    \caption{Out-of-sample accuracy against HAR, 2015-01 to 2026-06.}
+    \label{tab:oos}
+    \gentable{oos_compact}
+  \end{minipage}\hfill
+  \begin{minipage}[t]{0.42\linewidth}\centering
+    % analysis/make_tables.py -> tables/ablation_compact.tex
+    \caption{What each component adds, pooled over the 23 windows.}
+    \label{tab:ablation}
+    \gentable{ablation_compact}
+  \end{minipage}
 \end{table}
 
 \begin{figure}[h]
   \centering
   % analysis/make_figures.py -> figures/cumulative_loss.pdf
-  \genfigure[0.92\linewidth]{cumulative_loss}
+  \genfigure[0.8\linewidth]{cumulative_loss}
   \caption{Cumulative squared-error gain over HAR across the test months; a rising line means the model
   beat HAR that month.}
   \label{fig:cum}
@@ -137,9 +144,12 @@ and validation keeps no regimes in \res{share:K1}\% of windows. Regime models be
 visibly in 2025: the daily state switches often, so a month's label rests on its last days.
 
 \textbf{Components.} The tree ensemble is the component kept most often (\res{kept:leg1}\% of
-windows), then the elastic net (\res{kept:enet}\%). The feature-space tree and the PSD constraint are
-each kept in \res{kept:tree}\% and \res{kept:psd}\% of windows: since forecasts are projected anyway,
-constraining the training months mostly costs accuracy.
+windows), then the elastic net (\res{kept:enet}\%); both add accuracy (Table~\ref{tab:ablation}). The
+feature-space tree and the PSD constraint are kept in \res{kept:tree}\% and \res{kept:psd}\% of
+windows: since forecasts are projected anyway, constraining the training months mostly costs
+accuracy. The Clark--West test \citep{cw2007} still rejects for the tree and cross-leaf shrinkage on the
+test months although their average validation gain is negative: it credits nested models for the
+noise of estimating extra parameters, so the structure is real but too small to pay off.
 
 \textbf{Next steps.} Forecast next month's regime mix instead of the month-end state, and measure
 economic value: size an alpha strategy to a volatility target with
@@ -151,6 +161,7 @@ $\hat\Sigma_{t+1}=D_{t+1}\hat Y_{t+1}D_{t+1}$ and compare realized risk and Shar
 \bibitem[Bollerslev et~al.(2026)]{blt2026} T.~Bollerslev, S.~Z.~Li, Y.~Tang. Forecasting and managing correlation risks. \emph{Management Science}, 2026.
 \bibitem[Breiman(2001)]{breiman2001} L.~Breiman. Random forests. \emph{Machine Learning}, 45:5--32, 2001.
 \bibitem[Breiman et~al.(1984)]{breiman1984} L.~Breiman, J.~Friedman, R.~Olshen, C.~Stone. \emph{Classification and Regression Trees}. Wadsworth, 1984.
+\bibitem[Clark and West(2007)]{cw2007} T.~E.~Clark, K.~D.~West. Approximately normal tests for equal predictive accuracy in nested models. \emph{J.\ Econometrics}, 138(1):291--311, 2007.
 \bibitem[Corsi(2009)]{corsi2009} F.~Corsi. A simple approximate long-memory model of realized volatility. \emph{J.\ Fin.\ Econometrics}, 7(2):174--196, 2009.
 \bibitem[Diebold and Mariano(1995)]{dm1995} F.~X.~Diebold, R.~S.~Mariano. Comparing predictive accuracy. \emph{JBES}, 13(3):253--263, 1995.
 \bibitem[Higham(2002)]{higham2002} N.~J.~Higham. Computing the nearest correlation matrix---a problem from finance. \emph{IMA J.\ Numer.\ Anal.}, 22(3):329--343, 2002.
