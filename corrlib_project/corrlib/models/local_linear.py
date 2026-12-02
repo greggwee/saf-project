@@ -1,0 +1,215 @@
+"""Leg 2: per-state model tree on Z, then penalized tanh-link regressions per leaf.
+
+Within each state s (time cluster D_s): a `ModelTree` partition of the split
+variables, then f_l(x) = tanh(θ_l · [1, x̃]) fitted jointly across the leaves
+under P(λ; θ) (cross-leaf variance + per-leaf elastic net). x̃ are the 25
+features standardised with train-window moments shared by every state.
+Per-leaf (λ_l, ρ_l) are tuned in one coordinate pass on the inner walk-forward
+folds (HMM refitted per fold), within a time budget; leaves not reached keep
+the shared values.
+"""
+from __future__ import annotations
+
+import itertools
+import logging
+import time
+
+import numpy as np
+import pandas as pd
+
+from ..grouping import ModelTree, Partition, SingleLeaf, build_split_vars, split_var_names
+from ..names import CLIP
+from ..penalty import Penalty
+from ..regime.context import RegimeContext
+from ..sampling import subsample_pairs
+from .base import Standardizer, clip, month_chunks, origin_ordinals, pair_codes
+from .nls import LeafData, LeafProblem, _f, fit_leaves
+
+log = logging.getLogger(__name__)
+
+LAM_GRID = (0.0, 1e-3, 1e-2, 1e-1, 1.0, 10.0, 100.0)
+RHO_GRID = (0.0, 0.2, 0.5, 0.8, 1.0)
+
+
+def penalty_grid(lams=LAM_GRID, rhos=RHO_GRID) -> list[tuple[float, float]]:
+    """(λ, ρ) pairs; λ = 0 appears once (ρ is irrelevant there)."""
+    out = [(0.0, 0.0)] if 0.0 in lams else []
+    return out + [(l, r) for l, r in itertools.product(lams, rhos) if l > 0]
+
+
+class LocalLinearTree:
+    """Leg 2. `fit(X, y, Z, ctx)` on train rows; `predict(X, Z, ctx)` on any rows (y not used)."""
+
+    def __init__(self, max_leaves: int = 1, min_leaf_pairs: int = 1000, min_leaf_months: int = 12,
+                 lam_var: float = 0.0, lam: float = 1e-2, rho: float = 0.5, link: str = "tanh",
+                 per_leaf_penalty: bool = False, per_leaf_budget_s: float | None = None,
+                 lam_grid=LAM_GRID, rho_grid=RHO_GRID, split_alpha: float = 1e-3, n_bins: int = 32,
+                 max_train_pairs: int | None = None, min_pairs_per_pool: int = 500,
+                 chunk_months: int = 12, seed: int = 0, max_iter: int = 100, prune: bool = True,
+                 min_rel_gain: float = 1e-4):
+        self.max_leaves, self.min_leaf_pairs, self.min_leaf_months = max_leaves, min_leaf_pairs, min_leaf_months
+        self.lam_var, self.lam, self.rho, self.link = lam_var, lam, rho, link
+        self.per_leaf_penalty, self.per_leaf_budget_s = per_leaf_penalty, per_leaf_budget_s
+        self.lam_grid, self.rho_grid = tuple(lam_grid), tuple(rho_grid)
+        self.split_alpha, self.n_bins = split_alpha, n_bins
+        self.max_train_pairs, self.min_pairs_per_pool = max_train_pairs, min_pairs_per_pool
+        self.chunk_months, self.seed, self.max_iter = chunk_months, seed, max_iter
+        self.prune, self.min_rel_gain = prune, min_rel_gain      # prune=False forces growth (tests)
+
+    @property
+    def convex(self) -> bool:
+        """Identity link: the leaf fit is convex, so cross-window warm starts are allowed."""
+        return self.link == "identity"
+
+    # ------------------------------------------------------------------ fit
+    def fit(self, X: pd.DataFrame, y: pd.Series, Z: pd.DataFrame, ctx: RegimeContext,
+            warm_start: list | None = None, partition: Partition | None = None) -> "LocalLinearTree":
+        if warm_start is not None and not self.convex:
+            raise ValueError("non-convex (tanh) fits never warm-start across windows")
+        t0 = time.perf_counter()
+        origin = origin_ordinals(X.index)
+        target = origin + 1
+        pairs = pair_codes(X.index)
+        yv = y.to_numpy(np.float64)
+        self.std_ = Standardizer().fit(X.to_numpy(np.float64))
+        F = self.std_.design(X.to_numpy(np.float64))
+        self.split_names_ = split_var_names(list(Z.columns))
+        S = build_split_vars(Z, self.split_names_)
+        W = ctx.clusters.fit_weights(origin)
+        zt = np.arctanh(np.clip(yv, -CLIP, CLIP))
+        trees, self.theta_, self.leaf_sizes_, self.lam_l_, self.rho_l_ = [], [], [], [], []
+        self.per_leaf_status_ = []
+        deadline = None if self.per_leaf_budget_s is None else t0 + self.per_leaf_budget_s
+        for s in range(ctx.n_states):
+            ws = W[:, s]
+            fw = [fc.weights(origin, target, s) for fc in ctx.folds]
+            if partition is not None:
+                tree = partition.trees[s]
+            elif self.max_leaves > 1:
+                use = ws > 0
+                for wf, wc in fw:
+                    use |= (wf > 0) | (wc > 0)
+                tree = ModelTree(self.max_leaves, self.min_leaf_pairs, self.min_leaf_months,
+                                 self.split_alpha, self.n_bins, self.min_rel_gain, self.prune).fit(
+                    F[use], zt[use], S[use], target[use], pairs[use], ws[use],
+                    [(wf[use], wc[use]) for wf, wc in fw])
+            else:
+                tree = SingleLeaf()
+            trees.append(tree)
+            L = tree.n_leaves
+            leaf_all = tree.apply(S)
+            rows = ws > 0
+            if self.max_train_pairs:
+                rows &= subsample_pairs(pairs, leaf_all, self.max_train_pairs, self.min_pairs_per_pool,
+                                        self.seed + s)
+            pen = Penalty(self.lam_var, self.lam, self.rho)
+            lam_l, rho_l = pen.per_leaf(L)
+            status = "off"
+            if self.per_leaf_penalty and ctx.folds and len(self.lam_grid):
+                lam_l, rho_l, status = self._tune_per_leaf(F, yv, leaf_all, L, fw, lam_l, rho_l, deadline)
+            init = None
+            if warm_start is not None and s < len(warm_start) and np.shape(warm_start[s]) == (L, F.shape[1]):
+                init = warm_start[s]
+            theta, prob = fit_leaves(F[rows], yv[rows], leaf_all[rows], L,
+                                     Penalty(self.lam_var, lam_l, rho_l), self.link, w=ws[rows], init=init,
+                                     max_iter=self.max_iter)
+            self.theta_.append(theta)
+            self.leaf_sizes_.append(prob.n_l)
+            self.lam_l_.append(lam_l); self.rho_l_.append(rho_l)
+            self.per_leaf_status_.append(status)
+        self.partition_ = Partition(trees, self.split_names_)
+        self.fit_seconds_ = time.perf_counter() - t0
+        return self
+
+    def _fold_data(self, F, y, leaf, L, fw):
+        """Per inner fold: sorted fitting data and checking rows (built once per state)."""
+        out = []
+        for wf, wc in fw:
+            fit, chk = wf > 0, wc > 0
+            if fit.any() and chk.any():
+                out.append((LeafData.build(F[fit], y[fit], leaf[fit], L, wf[fit]),
+                            F[chk], y[chk], leaf[chk], wc[chk]))
+        return out
+
+    def _cv_loss(self, F, y, leaf, L, fw, lam_l, rho_l, folds=None, starts=None) -> float:
+        """Check-fold squared error of the leaf fits refitted on each fold's fitting rows.
+
+        `starts` (one θ per fold, from the same fold's shared-penalty fit) only speeds up the
+        solver; the fits never use another window's solution.
+        """
+        folds = self._fold_data(F, y, leaf, L, fw) if folds is None else folds
+        tot = 0.0
+        for k, (data, Fc, yc, lc, wc) in enumerate(folds):
+            prob = LeafProblem(data, Penalty(self.lam_var, lam_l, rho_l), self.link)
+            th = prob.solve(None if starts is None else starts[k], max_iter=self.max_iter, tol=1e-10)
+            if prob.shared:
+                th = np.repeat(th, L, axis=0)
+            u = (Fc * th[lc]).sum(1)
+            tot += float(wc @ (yc - _f(u, self.link)[0]) ** 2)
+        return tot
+
+    def _tune_per_leaf(self, F, y, leaf, L, fw, lam_l, rho_l, deadline):
+        """One coordinate pass over leaves on the inner folds; never worse than the start."""
+        grid = penalty_grid(self.lam_grid, self.rho_grid)
+        folds = self._fold_data(F, y, leaf, L, fw)
+        starts = []
+        for data, *_ in folds:
+            prob = LeafProblem(data, Penalty(self.lam_var, lam_l, rho_l), self.link)
+            starts.append(prob.solve(max_iter=self.max_iter, tol=1e-10))
+        best = self._cv_loss(F, y, leaf, L, fw, lam_l, rho_l, folds, starts)
+        visited = 0
+        for l in range(L):
+            for lam, rho in grid:
+                if deadline is not None and time.perf_counter() > deadline:
+                    status = "fallback" if visited == 0 else "partial"
+                    log.info("per-leaf tuning stopped by its budget after %d of %d leaves", visited, L)
+                    return lam_l, rho_l, status
+                if lam == lam_l[l] and rho == rho_l[l]:
+                    continue
+                tl, tr = lam_l.copy(), rho_l.copy()
+                tl[l], tr[l] = lam, rho
+                c = self._cv_loss(F, y, leaf, L, fw, tl, tr, folds, starts)
+                if c < best:
+                    best, lam_l, rho_l = c, tl, tr
+            visited += 1
+        self.per_leaf_cv_loss_ = best
+        return lam_l, rho_l, "done"
+
+    # ------------------------------------------------------------------ predict
+    def predict(self, X: pd.DataFrame, Z: pd.DataFrame, ctx: RegimeContext) -> pd.Series:
+        """ŷ = Σ_s w_s(t) f_s(x, z): w one-hot on ŝ_t (hard) or π̃_t (soft). Never reads y."""
+        origin = origin_ordinals(X.index)
+        out = np.zeros(len(X))
+        Xv = X.to_numpy(np.float64)
+        S_all = build_split_vars(Z, self.split_names_)
+        for m in month_chunks(origin, self.chunk_months):
+            F = self.std_.design(Xv[m])
+            S = S_all[m]
+            Wp = ctx.clusters.predict_weights(origin[m])
+            acc = np.zeros(m.sum())
+            for s, tree in enumerate(self.partition_.trees):
+                on = Wp[:, s] > 0
+                if not on.any():
+                    continue
+                leaf = tree.apply(S[on])
+                u = (F[on] * self.theta_[s][leaf]).sum(1)
+                acc[on] += Wp[on, s] * _f(u, self.link)[0]
+            out[m] = acc
+        return pd.Series(clip(out), index=X.index, name="leg2")
+
+    def leaves(self, Z: pd.DataFrame, X_index: pd.MultiIndex, ctx: RegimeContext) -> np.ndarray:
+        state = ctx.clusters.state.reindex(origin_ordinals(X_index)).to_numpy()
+        return self.partition_.leaves(build_split_vars(Z, self.split_names_), state)
+
+    # ------------------------------------------------------------------ reporting
+    def coef_table(self, feature_names) -> pd.DataFrame:
+        """Leaf coefficients on the standardised and original scales."""
+        rows = []
+        names = ["intercept", *feature_names]
+        for s, th in enumerate(self.theta_):
+            orig = self.std_.to_original(th)
+            for l in range(th.shape[0]):
+                for k, n in enumerate(names):
+                    rows.append({"state": s, "leaf": l, "feature": n, "coef_std": th[l, k],
+                                 "coef": orig[l, k], "n_l": self.leaf_sizes_[s][l]})
+        return pd.DataFrame(rows)
