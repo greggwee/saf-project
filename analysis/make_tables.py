@@ -25,8 +25,8 @@ SOURCE = "analysis/make_tables.py"
 R2 = r"$R^2_{\mathrm{rel}}$"
 
 
-def write(path, df, columns, notes):
-    path.write_text(latex_table(df, columns, SOURCE, notes=notes, escape_headers=False))
+def write(path, df, columns, notes, align=None):
+    path.write_text(latex_table(df, columns, SOURCE, notes=notes, escape_headers=False, align=align))
 
 
 def main():
@@ -56,7 +56,7 @@ def main():
               [("window", "Window", "{:.0f}"), ("test", "Test months", None), ("K", "$K$", "{:.0f}"),
                ("description", "Selected model", None), ("val_R2_pct", f"Val.\\ {R2} (\\%)", "{:.2f}"),
                ("best_val_R2_pct", "Best val.\\ (\\%)", "{:.2f}")],
-              SELECTION_NOTES)
+              SELECTION_NOTES, align="rlr>{\\raggedright\\arraybackslash}p{0.48\\linewidth}rr")
     if (res / "ablation.csv").exists():
         ab = ablation_table(pd.read_csv(res / "ablation.csv"))
         write(out / "ablation.tex", ab,
