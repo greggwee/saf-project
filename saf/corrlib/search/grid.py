@@ -1,14 +1,18 @@
 """Grid search in one window: fit on train, score on validation, ablate, select (SPEC search/).
 
 Stages (default):
-  1    HMM (set 1): regime ∈ {off, hmm2}, with Leg 2 at max_leaves = 1 and mid-grid
-       penalties; off is always evaluated.
+  1    HMM (set 1): regime ∈ {off, hmm2, hmm3, …} (the number of states K), with Leg 2 at
+       max_leaves = 1 and mid-range penalties; off is always evaluated.
+  bench  BLT-style pooled lasso (no regime, one leaf, identity link, ρ = 1) over the λ grid.
   2.1  Leg 1 (set 2.1) with the best HMM.
-  2.2  Leg 2 (set 2.2) with the best HMM: tree size, then penalties and link, then
-       per-leaf tuning.
-  final  every on/off permutation of the components, with each "on" component at its
-       tuned value; then the selection rule: the simplest configuration (fewest
-       components on) within one HAC standard error of the best validation R²_rel.
+  2.2  Leg 2 (set 2.2) with the best HMM: tree size, then penalties, link and PSD
+       constraint, then per-leaf tuning.
+  final  `ablation="permutations"` (grid mode): every on/off permutation of the components,
+       with each "on" component at its tuned value; `ablation="one_off"` (random mode): the
+       best configurations with each component switched off in turn.
+Then the selection rule: the simplest configuration (fewest components on) within one HAC
+standard error of the best validation R²_rel. Grid mode evaluates every grid point of a
+stage; random mode draws `space.n_random[stage]` points from the continuous ranges.
 `full_grid=True` evaluates the joint grid instead.
 Caches: regime fits and contexts per regime; tree partitions per (regime, tree
 size); fitted legs per configuration.
@@ -18,6 +22,7 @@ from __future__ import annotations
 import itertools
 import logging
 import time
+import zlib
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -74,11 +79,28 @@ def switch_off(cfg: Config, comp: str) -> Config | None:
         return cfg.with_(link="identity")
     if comp == "per_leaf":
         return cfg.with_(per_leaf=False)
+    if comp == "psd":
+        return cfg.with_(psd=False)
     if comp == "leg1":
         return cfg.with_(leg1="off", leg1_params=()) if cfg.leg2 else None
     if comp == "leg2":
         return cfg.with_(leg2=False) if cfg.leg1 != "off" else None
     raise KeyError(comp)
+
+
+def hyperparameters(c: Config) -> dict:
+    """The tuned values of a configuration, with NaN where a value is irrelevant (component off)."""
+    nan = np.nan
+    l2, tree = c.leg2, c.leg2 and c.max_leaves > 1
+    p1 = dict(c.leg1_params)
+    return {"K": c.n_states, "leg1_kind": c.leg1,
+            "gbt_learning_rate": p1.get("learning_rate", nan), "gbt_num_leaves": p1.get("num_leaves", nan),
+            "gbt_min_child_samples": p1.get("min_child_samples", nan),
+            "rf_min_samples_leaf": p1.get("min_samples_leaf", nan), "rf_max_features": p1.get("max_features", nan),
+            "max_leaves": c.max_leaves if l2 else nan, "min_leaf_pairs": c.min_leaf_pairs if tree else nan,
+            "lam_var": c.lam_var if tree else nan, "lam": c.lam if l2 else nan,
+            "rho": c.rho if l2 and c.lam > 0 else nan, "link": c.link if l2 else None,
+            "per_leaf": c.per_leaf if tree else None, "psd": c.psd if l2 else None}
 
 
 class GridSearch:
@@ -117,10 +139,15 @@ class GridSearch:
         return self._ctx[k]
 
     @property
+    def regime_fallbacks(self) -> dict:
+        """regime -> why it fell back to fewer states in this window (only regimes that did)."""
+        return {k: c.fallback for k, c in self._ctx.items() if c.fallback}
+
+    @property
     def regime_fallback(self) -> str | None:
-        """Why hmm2 fell back to regime='off' in this window (None if it did not)."""
-        ctx = self._ctx.get("hmm2")
-        return None if ctx is None else ctx.fallback
+        """All fallbacks of this window in one string (None if no regime fell back)."""
+        fb = self.regime_fallbacks
+        return "; ".join(fb.values()) if fb else None
 
     def _rows(self, block):
         m = {"train": self.tr, "val": self.va, "test": self.te}[block]
@@ -190,14 +217,19 @@ class GridSearch:
         loss = monthly_loss(pred, self.y_val)
         r2 = 1.0 - loss.sum() / self.har_loss.sum()
         status = "ok"
-        if cfg.regime == "hmm2" and self.context(cfg).fallback:
-            status = "ok (hmm2 fell back to off)"
+        ctx = self.context(cfg)
+        if cfg.regime != "off" and ctx.fallback:
+            status = f"ok ({cfg.regime} fell back to {ctx.effective})"
         ev = Evaluated(cfg, stage, status, float(r2), loss, pred)
         ev.seconds = time.perf_counter() - t0
         self.evaluated[cfg.key] = ev
         if self.verbose:
             print(f"[w{self.window.window} {stage}] {cfg.label()}: {ev.r2:.4f} {ev.status}")
         return ev
+
+    def _rng(self, stage: str):
+        """Seeded per (space seed, window, stage), so a window's draws never depend on another's."""
+        return np.random.default_rng([self.space.seed, self.window.window, zlib.crc32(stage.encode())])
 
     def _sample(self, cfgs: list[Config]) -> list[Config]:
         cfgs = list(dict.fromkeys(cfgs))
@@ -207,6 +239,17 @@ class GridSearch:
         rng = np.random.default_rng(self.space.seed + self.window.window)
         keep = sorted(rng.choice(len(cfgs), size=cap, replace=False))
         return [cfgs[i] for i in keep]
+
+    def _draws(self, stage: str, draw, n: int) -> list:
+        """`n` distinct random draws (fewer if the space is small); `draw(rng)` returns one."""
+        rng, out = self._rng(stage), []
+        for _ in range(20 * max(n, 1)):
+            if len(out) >= n:
+                break
+            d = draw(rng)
+            if d not in out:
+                out.append(d)
+        return out
 
     def _best(self, cfgs, pred=lambda c: True) -> Config | None:
         ok = [self.evaluated[c.key] for c in cfgs if c.key in self.evaluated]
@@ -235,59 +278,123 @@ class GridSearch:
     def _pen_grid(self, base: Config) -> list[Config]:
         sp = self.space
         out = []
-        for v, l, r, k in itertools.product(sp.lam_var if base.max_leaves > 1 else (0.0,), sp.lam, sp.rho, sp.link):
+        for v, l, r, k, q in itertools.product(sp.lam_var if base.max_leaves > 1 else (0.0,), sp.lam, sp.rho,
+                                               sp.link, sp.psd):
             if l == 0 and r != sp.rho[0]:
                 continue                                  # ρ is irrelevant without the net
-            out.append(base.with_(lam_var=float(v), lam=float(l), rho=float(r), link=k))
+            out.append(base.with_(lam_var=float(v), lam=float(l), rho=float(r), link=k, psd=bool(q)))
         return out
+
+    # ---------------------------------------------------------------- candidates per stage
+    def _leg1_candidates(self, hmm: dict) -> list[Config]:
+        sp = self.space
+        if not sp.leg1:
+            return []                                     # leg1=[]: Leg 1 not searched
+        if sp.mode == "grid":
+            return self._sample([Config(**hmm, leg1=k, leg1_params=prm, leg2=False) for k, prm in sp.leg1])
+        if not sp.leg1_kinds:
+            return []
+        draws = self._draws("leg1", sp.draw_leg1, sp.n_random.get("leg1", 0))
+        return [Config(**hmm, leg1=k, leg1_params=prm, leg2=False) for k, prm in draws]
+
+    def _tree_candidates(self, base: Config) -> list[Config]:
+        sp = self.space
+        one = base.with_(max_leaves=1, min_leaf_pairs=sp.min_leaf_pairs[0])
+        if sp.mode == "grid":
+            trees = [base.with_(max_leaves=L, min_leaf_pairs=mp if L > 1 else sp.min_leaf_pairs[0])
+                     for L in sp.max_leaves for mp in (sp.min_leaf_pairs if L > 1 else sp.min_leaf_pairs[:1])]
+            return self._sample(trees)
+        if not any(L > 1 for L in sp.max_leaves):
+            return [one]
+        draws = self._draws("tree", sp.draw_tree, sp.n_random.get("tree", 0))
+        return [one] + [base.with_(max_leaves=L, min_leaf_pairs=mp) for L, mp in draws]
+
+    def _pen_candidates(self, base: Config) -> list[Config]:
+        sp = self.space
+        if sp.mode == "grid":
+            return self._sample(self._pen_grid(base))
+        null = base.with_(lam_var=0.0, lam=0.0, rho=sp.stage1_rho, psd=False)
+        draws = self._draws("penalty", lambda rng: sp.draw_penalty(rng, base.max_leaves > 1),
+                            sp.n_random.get("penalty", 0))
+        return list(dict.fromkeys([null] + [base.with_(**d) for d in draws]))
+
+    def _lasso_benchmark(self) -> list[Config]:
+        """BLT's pooled lasso: no regime, one leaf, identity link, ρ = 1, λ over the grid (0 = OLS)."""
+        lams = sorted(set(self.space.lam) | {0.0})
+        return [Config(leg2=True, max_leaves=1, lam=float(l), rho=1.0, link="identity") for l in lams]
 
     def _staged(self) -> list[Config]:
         sp = self.space
         base = Config(leg2=True, max_leaves=1, lam=sp.stage1_lam, rho=sp.stage1_rho, link="tanh")
-        # 1: HMM
+        # 1: HMM, the number of states K
         s1 = self._hmm_grid(base)                          # off is always kept
         for c in s1:
             self.evaluate(c, "1-hmm")
         best_any = self._best(s1)
         hmm = dict(regime=best_any.regime)
-        hmm_on = dict(regime="hmm2") if "hmm2" in self.space.regime else dict(regime="off")
+        best_hmm = self._best(s1, lambda c: c.regime != "off")
+        hmm_on = dict(regime=best_hmm.regime) if best_hmm is not None else None
+        # benchmark: BLT-style pooled lasso
+        if sp.lasso_benchmark:
+            for c in self._lasso_benchmark():
+                self.evaluate(c, "bench-lasso")
         # 2.1: Leg 1
-        s21 = self._sample([Config(**hmm, leg1=k, leg1_params=prm, leg2=False) for k, prm in sp.leg1])
+        s21 = self._leg1_candidates(hmm)
         for c in s21:
             self.evaluate(c, "2.1-leg1")
         best_l1 = self._best(s21)
-        # 2.2: Leg 2 — tree size, then penalties and link, then per-leaf tuning
-        trees = [base.with_(**hmm, max_leaves=L, min_leaf_pairs=mp if L > 1 else sp.min_leaf_pairs[0])
-                 for L in sp.max_leaves for mp in (sp.min_leaf_pairs if L > 1 else sp.min_leaf_pairs[:1])]
-        trees = self._sample(trees)
+        # 2.2: Leg 2 — tree size, then penalties, link and PSD constraint, then per-leaf tuning
+        trees = self._tree_candidates(base.with_(**hmm))
         for c in trees:
             self.evaluate(c, "2.2-tree")
         best_tree = self._best(trees) or base.with_(**hmm)
-        pens = self._sample(self._pen_grid(best_tree))
+        pens = self._pen_candidates(best_tree)
         for c in pens:
             self.evaluate(c, "2.2-penalty")
         best_pen = self._best(pens) or best_tree
-        pl = [best_pen.with_(per_leaf=v) for v in sp.per_leaf]
+        pl = [best_pen.with_(per_leaf=v) for v in sp.per_leaf if v is False or best_pen.max_leaves > 1]
         for c in pl:
             self.evaluate(c, "2.2-per-leaf")
         best_l2 = self._best(pl + [best_pen]) or best_pen
-        # final: every on/off permutation, "on" components at their tuned values
-        on = self._on_values(best_l2, hmm_on, trees, pens, best_l1)
-        final = self._permutations(on)
-        for c in final:
+        if sp.ablation == "permutations":
+            # every on/off permutation, "on" components at their tuned values
+            on = self._on_values(best_l2, hmm_on, trees, pens, best_l1)
+            final = self._permutations(on)
+            for c in final:
+                self.evaluate(c, "final")
+            return final
+        for c in self._one_off(best_l2, best_l1, hmm_on):
             self.evaluate(c, "final")
-        return final
+        return [e.config for e in self.evaluated.values()]
+
+    def _one_off(self, best_l2: Config, best_l1: Config | None, hmm_on: dict | None) -> list[Config]:
+        """Random-mode ablation: the best Leg 2, the best Leg 1, both legs averaged, each with
+        and without the HMM, and every one of them with each component switched off in turn."""
+        cands = [best_l2]
+        if best_l1 is not None:
+            cands += [best_l1, best_l2.with_(leg1=best_l1.leg1, leg1_params=best_l1.leg1_params)]
+        if hmm_on is not None:
+            cands += [c.with_(**hmm_on) for c in cands if c.regime == "off"]
+        out = list(cands)
+        for c in cands:
+            for comp in COMPONENTS:
+                if c.on()[comp]:
+                    small = switch_off(c, comp)
+                    if small is not None:
+                        out.append(small)
+        return list(dict.fromkeys(out))
 
     def _on_values(self, best_l2, hmm_on, trees, pens, best_l1) -> dict:
         tree_on = best_l2 if best_l2.max_leaves > 1 else self._best(trees, lambda c: c.max_leaves > 1)
         var_on = best_l2.lam_var if best_l2.lam_var > 0 else \
             getattr(self._best(pens, lambda c: c.lam_var > 0), "lam_var", None)
         enet = best_l2 if best_l2.lam > 0 else self._best(pens, lambda c: c.lam > 0)
-        return {"hmm": hmm_on if hmm_on["regime"] == "hmm2" else None,
+        return {"hmm": hmm_on,
                 "tree": None if tree_on is None else (tree_on.max_leaves, tree_on.min_leaf_pairs),
                 "var": var_on or None,
                 "enet": None if enet is None else (enet.lam, enet.rho),
                 "per_leaf": True in self.space.per_leaf,
+                "psd": True in self.space.psd,
                 "link": "tanh" in self.space.link,
                 "leg1": None if best_l1 is None else (best_l1.leg1, best_l1.leg1_params)}
 
@@ -304,12 +411,13 @@ class GridSearch:
                 if lg == ("leg1",):
                     out.append(Config(**h, **l1, leg2=False))
                     continue
-                for (L, mp), (lam, rho), link in itertools.product(tree_opts, enet_opts, link_opts):
+                psd_opts = [False] + ([True] if on["psd"] else [])
+                for (L, mp), (lam, rho), link, q in itertools.product(tree_opts, enet_opts, link_opts, psd_opts):
                     var_opts = [0.0] + ([on["var"]] if on["var"] and L > 1 else [])
                     pl_opts = [False] + ([True] if on["per_leaf"] and L > 1 else [])
                     for v, pl in itertools.product(var_opts, pl_opts):
                         out.append(Config(**h, **l1, leg2=True, max_leaves=L, min_leaf_pairs=mp, lam_var=v,
-                                          lam=lam, rho=rho, link=link, per_leaf=pl))
+                                          lam=lam, rho=rho, link=link, per_leaf=pl, psd=q))
         return list(dict.fromkeys(out))
 
     def _full_grid(self) -> list[Config]:
@@ -345,10 +453,11 @@ class GridSearch:
         rows = []
         for e in self.evaluated.values():
             c = e.config
-            rows.append({"window": self.window.window, "stage": e.stage, "config": c.label(), "status": e.status,
+            rows.append({"window": self.window.window, "stage": e.stage, "config": c.label(),
+                         "description": c.describe(), "status": e.status,
                          "r2_rel": e.r2, "se": self.se_r2(e, best) if e.status.startswith("ok") else np.nan,
                          "complexity": c.complexity, "selected": c == selected, "seconds": e.seconds,
-                         **{f"on_{k}": v for k, v in c.on().items()}})
+                         **hyperparameters(c), **{f"on_{k}": v for k, v in c.on().items()}})
         return pd.DataFrame(rows)
 
     # ---------------------------------------------------------------- ablation
