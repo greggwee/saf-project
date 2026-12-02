@@ -106,8 +106,43 @@ def daily_block(month_df, month):
 
 
 # ------------------------------------------------------------------------------ windows
+class WindowOps:
+    """Horizon measures shared by every window type.
+
+    A subclass provides ``dates`` (D,), ``kept`` (D, N) bool and ``measures(weights, negative)``
+    returning the weighted sums ``S`` and ``A`` of the module docstring; the correlation, covariance
+    and day counts below then do not depend on where the daily (co)variances come from (15-min
+    returns in :class:`Window`, denoised daily matrices in :class:`saf.daily_store.MatrixWindow`).
+    """
+
+    def common_days(self, weights=None):
+        """(N, N) count (or weighted count) of days where both stocks are kept."""
+        K = self.kept.astype(np.float64)
+        with _quiet():
+            return (K * (1.0 if weights is None else weights[:, None])).T @ K
+
+    def correlation(self, weights, negative=False, min_days=1):
+        """Pair correlation S_ij / sqrt(A_ij A_ji), clipped to [-1, 1]; NaN where the pair has fewer
+        than ``min_days`` common kept days with positive weight or a zero variance."""
+        S, A = self.measures(weights, negative)
+        n = self.common_days(None if weights is None else (weights > 0).astype(np.float64))
+        return corr_from(S, A, n >= min_days)
+
+    def covariance(self, weights):
+        """Pair-average RCov over common kept days (weights renormalised per pair); the diagonal is
+        the stock's own weighted RV average. NaN where no common day."""
+        S, _ = self.measures(weights)
+        C = self.common_days(weights)
+        with np.errstate(invalid="ignore", divide="ignore"):
+            return np.where(C > 0, S / C, np.nan)
+
+    def kept_days(self):
+        """(N,) number of kept days of each stock in the window."""
+        return self.kept.sum(axis=0)
+
+
 @dataclass
-class Window:
+class Window(WindowOps):
     """Daily returns of consecutive sessions aligned on a fixed permno list (the month universe).
 
     ``R`` (rows, N) float64, ``day`` (rows,) day index of each row, ``kept`` (D, N),
@@ -175,31 +210,6 @@ class Window:
         with _quiet():
             A = X.T @ self.kept.astype(np.float64)
         return S, A
-
-    def common_days(self, weights=None):
-        """(N, N) count (or weighted count) of days where both stocks are kept."""
-        K = self.kept.astype(np.float64)
-        with _quiet():
-            return (K * (1.0 if weights is None else weights[:, None])).T @ K
-
-    def correlation(self, weights, negative=False, min_days=1):
-        """Pair correlation S_ij / sqrt(A_ij A_ji), clipped to [-1, 1]; NaN where the pair has fewer
-        than ``min_days`` common kept days with positive weight or a zero variance."""
-        S, A = self.measures(weights, negative)
-        n = self.common_days(None if weights is None else (weights > 0).astype(np.float64))
-        return corr_from(S, A, n >= min_days)
-
-    def covariance(self, weights):
-        """Pair-average RCov over common kept days (weights renormalised per pair); the diagonal is
-        the stock's own weighted RV average. NaN where no common day."""
-        S, _ = self.measures(weights)
-        C = self.common_days(weights)
-        with np.errstate(invalid="ignore", divide="ignore"):
-            return np.where(C > 0, S / C, np.nan)
-
-    def kept_days(self):
-        """(N,) number of kept days of each stock in the window."""
-        return self.kept.sum(axis=0)
 
 
 def _quiet():
