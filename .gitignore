@@ -35,3 +35,6 @@ wrds_raw/
 data_wrds_15min/
 data_wrds_opens/
 data/utils/
+
+# Model outputs (analysis/run_corrlib.py, analysis/modal_corrlib.py)
+results/
