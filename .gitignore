@@ -38,3 +38,16 @@ data/utils/
 
 # Model outputs (analysis/run_corrlib.py, analysis/modal_corrlib.py)
 results/
+
+# LaTeX build outputs (the .tex sources are the source of truth)
+paper/*.pdf
+slides/*.pdf
+*.aux
+*.log
+*.out
+*.fls
+*.fdb_latexmk
+*.nav
+*.snm
+*.toc
+*.synctex.gz
