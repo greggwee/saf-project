@@ -19,14 +19,13 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-for p in (ROOT / "corrlib_project", ROOT):
-    if str(p) not in sys.path:
-        sys.path.insert(0, str(p))
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 
 import pandas as pd  # noqa: E402
 
-from corrlib import from_corrforecast, validate_inputs, write_corrforecast_predictions  # noqa: E402
-from corrlib.search import RollingRunner, SearchSpace, params  # noqa: E402
+from saf.corrlib import from_corrforecast, validate_inputs, write_corrforecast_predictions  # noqa: E402
+from saf.corrlib.search import RollingRunner, SearchSpace, params  # noqa: E402
 
 INPUTS = ROOT / "data" / "model_inputs"
 OUT = ROOT / "results" / "corrlib_15min"

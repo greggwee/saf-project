@@ -2,10 +2,10 @@
 import numpy as np
 import pytest
 
-from corrlib.legacy import HARModel, HybridModel, ModelTreeRegressor, PooledLinear, SplineVC, design
-from corrlib.legacy.assembly import project_predictions
-from corrlib.legacy.evaluation import relative_r2
-from legacy_synth import make_synthetic
+from saf.corrlib.legacy import HARModel, HybridModel, ModelTreeRegressor, PooledLinear, SplineVC, design
+from saf.corrlib.legacy.assembly import project_predictions
+from saf.corrlib.legacy.evaluation import relative_r2
+from tests.corrlib.legacy_synth import make_synthetic
 
 
 @pytest.fixture(scope="module")
@@ -47,7 +47,7 @@ def test_legacy_models_run_and_beat_har(data, grouping, cls, kw):
 
 
 def test_legacy_not_in_default_search():
-    from corrlib.search import default_space
+    from saf.corrlib.search import default_space
     space = default_space()
     assert {k for k, _ in space.leg1} == {"gbt", "rf"}
     assert not any(name in repr(space) for name in ("PooledLinear", "SplineVC", "Hybrid"))

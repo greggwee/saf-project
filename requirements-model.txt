@@ -1,0 +1,9 @@
+# Model-stage dependencies of saf.corrlib (also installed in the Modal image of
+# analysis/modal_corrlib.py), on top of requirements.txt. Tested with pandas 2.2.3 / numpy 2.2.6.
+#   pip install -r requirements.txt -r requirements-model.txt     (or: pip install -e ".[model]")
+# macOS: LightGBM needs OpenMP (brew install libomp).
+scipy==1.18.1
+scikit-learn==1.9.1
+hmmlearn==0.3.3
+lightgbm==4.7.0
+statsmodels==0.15.0

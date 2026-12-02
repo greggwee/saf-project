@@ -8,8 +8,8 @@ from hmmlearn import _hmmc
 from hmmlearn.hmm import GaussianHMM
 from scipy.special import logsumexp
 
-from corrlib.inputs import inner_folds
-from corrlib.regime import (ClusterTooSmall, RegimeModel, TimeClusters, fit_period, fold_period, forward_filter,
+from saf.corrlib.inputs import inner_folds
+from saf.corrlib.regime import (ClusterTooSmall, RegimeModel, TimeClusters, fit_period, fold_period, forward_filter,
                             month_states, regime_context)
 
 PARAMS = ("mu_0", "mu_1", "sigma_0", "sigma_1", "p_00", "p_11")
@@ -139,7 +139,7 @@ def test_time_clusters_and_fallback(synth, fitted, caplog):
     M2.loc[M2.index <= calm_until, "rc_ew"] = 0.30 + 0.06 * np.random.default_rng(0).normal(
         size=(M2.index <= calm_until).sum())
     p2 = type(p)(X=p.X, y=p.y, Z=p.Z, M=M2, windows=p.windows, labels=p.labels, caps=p.caps, config=p.config)
-    with caplog.at_level(logging.INFO, logger="corrlib.regime.context"):
+    with caplog.at_level(logging.INFO, logger="saf.corrlib.regime.context"):
         ctx2 = regime_context(p2, w, "hmm2")
     assert ctx2.n_states == 1 and ctx2.effective == "off" and "hmm2 -> off" in ctx2.fallback
     assert any("falls back" in rec.message for rec in caplog.records)

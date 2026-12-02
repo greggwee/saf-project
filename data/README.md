@@ -73,5 +73,5 @@ variables: `sector_i/j`, `same_sector` (same known GICS sector), `cap_i/j` (`mca
 the HMM input), cap-weighted mean (`rc_vw`, previous month-end caps) and dispersion (`rc_disp`) of the
 off-diagonal daily realized correlations of the month's S&P 500 members, and the mean log daily RV
 (`rv_ew`). `labels.parquet` gives the first and last session of every target month. corrlib builds its
-48/12/6-month windows from these files (`saf.model_inputs`, `corrlib_project/SPEC.md`).
+48/12/6-month windows from these files (`saf.model_inputs`, `docs/corrlib/SPEC.md`).
 

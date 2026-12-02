@@ -10,11 +10,13 @@ only reads and checks them.
 
 ## Install
 
+corrlib lives in the shared package as `saf.corrlib` (code `saf/corrlib/`, tests `tests/corrlib/`,
+this spec and its decisions in `docs/corrlib/`). From the repo root:
+
 ```bash
-py -3.12 -m venv .venv            # or: uv venv --python 3.12 (3.14 once hmmlearn ships wheels)
-.venv/Scripts/python -m pip install -e ".[test]"
-.venv/Scripts/python -m pytest    # 70 tests, about 1.5 minutes
-.venv/Scripts/python examples/run_synthetic.py
+pip install -e ".[dev,model]"               # or: pip install -r requirements-dev.txt
+pytest tests/corrlib                        # 70 tests, about 2 minutes
+python analysis/run_corrlib_synthetic.py    # synthetic end-to-end example
 ```
 
 Parity tests against corrforecast (loader, HAR, R², value weights, DM, prediction files)
@@ -26,8 +28,8 @@ real corrforecast run once it writes `market_daily.parquet`, `labels.parquet` an
 ## Use
 
 ```python
-from corrlib import CorrelationForecaster, from_corrforecast
-from corrlib.search import SearchSpace
+from saf.corrlib import CorrelationForecaster, from_corrforecast
+from saf.corrlib.search import SearchSpace
 
 panel = from_corrforecast("artifacts/saf_wrds_15min")      # features/, forecasts/splits.json
 fc = CorrelationForecaster(panel, SearchSpace()).fit()      # search per window, forecast each test block once
@@ -76,6 +78,6 @@ validation and applied to test without refitting.
 | `pipeline.py` | `CorrelationForecaster` |
 | `legacy/` | v1 models kept out of the default search: `PooledLinear`, `SplineVC`, `HybridModel` |
 
-Tests run on the synthetic generator in `tests/synth.py` (planted two-state regime in
+Tests run on the synthetic generator in `saf/corrlib/synthetic.py` (planted two-state regime in
 daily ρ̄, tanh labels, a planted split on |size_i − size_j|, `null=True` for no structure),
 which can also write corrforecast-format fixtures (`write_corrforecast_run`).

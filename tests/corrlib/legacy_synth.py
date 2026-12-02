@@ -12,7 +12,7 @@ import itertools
 import numpy as np
 import pandas as pd
 
-from corrlib.legacy import Inputs
+from saf.corrlib.legacy import Inputs
 
 GAP = 21
 

@@ -3,8 +3,8 @@
 Prints the per-window selection table, the ablation table (per window and
 pooled) and the out-of-sample report with significance tests.
 
-    python examples/run_synthetic.py                  # 30 stocks, 6 windows, reduced grid
-    python examples/run_synthetic.py --full-size      # n = 500 stocks, 1 window, minimal grid
+    python analysis/run_corrlib_synthetic.py                  # 30 stocks, 6 windows, reduced grid
+    python analysis/run_corrlib_synthetic.py --full-size      # n = 500 stocks, 1 window, minimal grid
 """
 from __future__ import annotations
 
@@ -15,13 +15,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / "tests"))
 
 import pandas as pd  # noqa: E402
 
-from corrlib import CorrelationForecaster  # noqa: E402
-from corrlib.search import SearchSpace, params  # noqa: E402
-from synth import make_synthetic  # noqa: E402
+from saf.corrlib import CorrelationForecaster  # noqa: E402
+from saf.corrlib.search import SearchSpace, params  # noqa: E402
+from saf.corrlib.synthetic import make_synthetic  # noqa: E402
 
 
 F4 = "{:.4f}".format

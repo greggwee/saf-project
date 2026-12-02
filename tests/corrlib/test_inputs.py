@@ -6,11 +6,11 @@ import pandas as pd
 import pytest
 from sklearn.model_selection import KFold
 
-from corrlib.inputs import (InputError, LabelIntervals, Panel, RollingConfig, assess_windows,
+from saf.corrlib.inputs import (InputError, LabelIntervals, Panel, RollingConfig, assess_windows,
                             from_corrforecast, inner_folds, make_windows, validate_inputs)
-from corrlib.inputs.windows import block_months
-from corrlib.names import ALL_FEATURES
-from synth import make_synthetic, write_corrforecast_run
+from saf.corrlib.inputs.windows import block_months
+from saf.corrlib.names import ALL_FEATURES
+from saf.corrlib.synthetic import make_synthetic, write_corrforecast_run
 
 
 def _clone(p: Panel, **kw) -> Panel:
@@ -173,6 +173,6 @@ def test_corrforecast_loader(synth, tmp_path):
 
 def test_names_match_corrforecast():
     names = pytest.importorskip("corrforecast.features.names")
-    from corrlib import names as ours
+    from saf.corrlib import names as ours
     assert ours.ALL_FEATURES == names.ALL_FEATURES
     assert ours.HAR_COLS == names.FEATURE_SETS["har"]

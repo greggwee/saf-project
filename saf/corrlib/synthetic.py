@@ -17,9 +17,9 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from corrlib.inputs import Panel, RollingConfig, assess_windows, calendar_labels, make_windows
-from corrlib.inputs.windows import LabelIntervals
-from corrlib.names import ALL_FEATURES, SPLIT_CHARACTERISTICS
+from saf.corrlib.inputs import Panel, RollingConfig, assess_windows, calendar_labels, make_windows
+from saf.corrlib.inputs.windows import LabelIntervals
+from saf.corrlib.names import ALL_FEATURES, SPLIT_CHARACTERISTICS
 
 SPLIT_VAR = "size_absdiff"
 THRESHOLD = 0.5

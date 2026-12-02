@@ -6,12 +6,12 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from corrlib import CorrelationForecaster, from_corrforecast
-from corrlib.assembly import project_predictions
-from corrlib.models import LocalLinearTree
-from corrlib.models.tree_leg import TreeLeg
-from corrlib.regime import regime_context
-from corrlib.search import COMPONENTS, Config, GridSearch, RollingRunner, SearchSpace, params
+from saf.corrlib import CorrelationForecaster, from_corrforecast
+from saf.corrlib.assembly import project_predictions
+from saf.corrlib.models import LocalLinearTree
+from saf.corrlib.models.tree_leg import TreeLeg
+from saf.corrlib.regime import regime_context
+from saf.corrlib.search import COMPONENTS, Config, GridSearch, RollingRunner, SearchSpace, params
 
 
 def small_space(**kw) -> SearchSpace:
@@ -187,7 +187,7 @@ def test_test_blocks_tile_and_identical_rows(planted):
 
 
 def test_har_on_test_uses_train_plus_validation(planted):
-    from corrlib.models import HARModel
+    from saf.corrlib.models import HARModel
     p, fc, _ = planted
     r = fc.runner.results[1]
     w = next(x for x in p.windows if x.window == r.window)
