@@ -46,7 +46,7 @@ def test_make_tables_script(tmp_path):
     out = tmp_path / "tables"
     subprocess.run([sys.executable, str(ROOT / "analysis/make_tables.py"), "--results", str(res), "--out", str(out)],
                    check=True)
-    assert {p.name for p in out.glob("*.tex")} == {"oos.tex", "oos_subperiods.tex", "selection.tex", "numbers.tex"}
+    assert {p.name for p in out.glob("*.tex")} == {"oos.tex", "oos_compact.tex", "oos_subperiods.tex", "selection.tex", "numbers.tex"}
     nums = (out / "numbers.tex").read_text()
     assert r"\csname saf:r2ew:corrlib\endcsname{1.23}" in nums and r"saf:dmp:corrlib\endcsname{$p=0.020$}" in nums
     tex = (out / "oos.tex").read_text()
