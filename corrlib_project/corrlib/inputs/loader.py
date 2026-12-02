@@ -40,7 +40,7 @@ def read_pairs(features_dir: Path, columns: list[str]) -> pd.DataFrame:
     have = set(dset.schema.names)
     cols = [c for c in dict.fromkeys(["month", "i", "j", *columns]) if c in have]
     df = dset.to_table(columns=cols).to_pandas()
-    df["month"] = pd.to_datetime(df["month"])
+    df["month"] = pd.to_datetime(df["month"]).astype("datetime64[ns]")
     return df
 
 
@@ -88,10 +88,12 @@ def from_corrforecast(run_dir, windows: list[int] | None = None, validate: bool 
     caps = df[[c for c in wcols if c in df.columns]].set_axis(idx) if wcols else None
 
     M = pd.read_parquet(fdir / "market_daily.parquet")
-    M["date"] = pd.to_datetime(M["date"])
+    M["date"] = pd.to_datetime(M["date"]).astype("datetime64[ns]")   # pandas 2.x keeps parquet's unit
     M = M.set_index("date").sort_index()
     labels = pd.read_parquet(fdir / "labels.parquet")
     labels["target_month"] = pd.PeriodIndex(pd.to_datetime(labels["target_month"]), freq="M")
+    for c in ("label_start", "label_end"):
+        labels[c] = pd.to_datetime(labels[c]).astype("datetime64[ns]")
     labels = labels.set_index("target_month")
 
     sfile = run_dir / "forecasts" / "splits.json"
