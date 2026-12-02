@@ -42,6 +42,8 @@ corrforecast validate configs/denoising/wrds_15min_bmn.yaml    # 244 stocks, 465
 corrforecast denoise configs/denoising/wrds_15min_rcov.yaml    # BLT baseline
 corrforecast denoise configs/denoising/wrds_15min_bmn.yaml --n-jobs 4
 corrforecast denoise configs/denoising/wrds_15min_qmle.yaml --n-jobs 4
+corrforecast denoise configs/denoising/wrds_15min_rcov_pit.yaml --n-jobs 4  # point-in-time S&P 500
+corrforecast denoise configs/denoising/wrds_15min_bmn_pit.yaml --n-jobs 4
 ```
 
 Each run writes `artifacts/<name>/daily/` (spec §2.2): `assets.npy`, `dates/<year>.npy`,
@@ -74,6 +76,7 @@ and daily index membership (spec §1.2).
 |---|---|
 | `wrds_15min_rcov.yaml` | BLT baseline on the team's TAQ grid, balanced panel 2008–2026 |
 | `wrds_15min_qmle.yaml`, `wrds_15min_bmn.yaml` | QMLE and BMN on the same grid |
+| `wrds_15min_rcov_pit.yaml`, `wrds_15min_bmn_pit.yaml` | baseline and BMN on the point-in-time S&P 500 (every member, N ~ 900 over 2008–2026, ~30 GB per run): the universe of the feature panel |
 | `wrds_1min_qmle.yaml`, `wrds_1min_bmn.yaml` | QMLE and BMN on the 1-minute grid |
 | `databento_15min_rcov.yaml` | baseline on the Databento alternative source |
 | `blt_15min.yaml` | baseline on the generic data contract ([docs/data_contract.md](docs/data_contract.md)) |

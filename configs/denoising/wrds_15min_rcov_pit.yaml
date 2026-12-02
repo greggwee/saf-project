@@ -1,0 +1,9 @@
+# BLT baseline on the point-in-time S&P 500: every PERMNO in the TAQ grid (the monthly members),
+# not only the stocks present on 99% of the days. This is the universe of the feature panel
+# (saf.links.members_at at each month end), so features and targets match the raw-return leg
+# pair for pair. N ~ 900 PERMNOs over 2008-2026 (about 500 on a given day; the others are NaN
+# that day, spec §2.1); ~3 MB per day and matrix kind in float32, ~30 GB per run.
+extends: wrds_15min_rcov.yaml
+name: wrds_15min_rcov_pit
+data:
+  universe_rule: all
