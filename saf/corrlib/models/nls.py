@@ -1,13 +1,16 @@
 """Penalized least squares for the leaf regressions of one state, on the correlation scale.
 
 minimise  (1/(2N)) Σ_r w_r (y_r − f(x_r · θ_{leaf(r)}))²  +  P(λ; θ)
+          [ subject to Ŷ_t(θ) ⪰ εI for every training month t, when a `PSDConstraint` is given ]
 
 f = tanh (default) or identity. Solver: proximal Gauss–Newton (Levenberg–
 Marquardt damping, the IRLS approach of glmnet): each outer step builds the
 Gauss–Newton quadratic of the data term, adds the exact quadratic part of the
 penalty (ridge and cross-leaf variance) and minimises it plus the L1 term by
 FISTA (proximal gradient with adaptive restart); a step is accepted only if the true objective falls. With
-the identity link and no L1 term one step is the closed-form solution.
+the identity link and no L1 term one step is the closed-form solution. The PSD
+constraint adds its augmented-Lagrangian term to the smooth part (gradient and Gauss–Newton
+curvature) and an outer multiplier loop (`penalty.psd`).
 Data sums are accumulated in row chunks, so memory stays bounded.
 """
 from __future__ import annotations
@@ -72,7 +75,7 @@ class LeafData:
 class LeafProblem:
     """Objective, gradient and solver for one state's leaves under a `Penalty`."""
 
-    def __init__(self, data: LeafData, penalty: Penalty, link: str = "tanh", n_l=None):
+    def __init__(self, data: LeafData, penalty: Penalty, link: str = "tanh", n_l=None, psd=None):
         if link not in LINKS:
             raise ValueError(f"link must be one of {LINKS}")
         self.d, self.link = data, link
@@ -94,6 +97,7 @@ class LeafProblem:
             H = H + 2.0 * penalty.lam_var * np.kron(variance_matrix(self.n_l), np.eye(p))
         self.Hpen = H
         self.N = data.N
+        self.psd = psd
 
     # ---------------------------------------------------------- pieces
     def _leaf_theta(self, theta, l):
@@ -109,9 +113,12 @@ class LeafProblem:
         return tot / (2 * self.N)
 
     def smooth(self, theta: np.ndarray) -> float:
-        """Data loss + quadratic penalty part (ridge and variance)."""
+        """Data loss + quadratic penalty part (ridge and variance) + the PSD term if any."""
         v = theta.ravel()
-        return self.data_loss(theta) + 0.5 * float(v @ self.Hpen @ v)
+        out = self.data_loss(theta) + 0.5 * float(v @ self.Hpen @ v)
+        if self.psd is not None:
+            out += self.psd.value(theta, self.link, self.shared)
+        return out
 
     def objective(self, theta: np.ndarray) -> float:
         return self.smooth(theta) + float(self.l1 @ np.abs(theta.ravel()))
@@ -119,6 +126,8 @@ class LeafProblem:
     def gradient(self, theta: np.ndarray) -> np.ndarray:
         """Gradient of `smooth` (data + quadratic penalty), shape like theta."""
         g, _ = self._grad_hess(theta, hess=False)
+        if self.psd is not None:
+            g = g + self.psd.grad_hess(theta, self.link, self.shared, hess=False)[0]
         return (g + self.Hpen @ theta.ravel()).reshape(theta.shape)
 
     def _grad_hess(self, theta, hess=True):
@@ -156,6 +165,17 @@ class LeafProblem:
 
     # ---------------------------------------------------------- solver
     def solve(self, init: np.ndarray | None = None, max_iter: int = 100, tol: float = 1e-12) -> np.ndarray:
+        if self.psd is None:
+            return self._solve(init, max_iter, tol)
+        psd, self.psd = self.psd, None             # unconstrained first: if it is already PSD, done
+        try:
+            theta = self._solve(init, max_iter, tol)
+        finally:
+            self.psd = psd
+        return psd.run(self, theta, max_iter, tol)
+
+    def _solve(self, init: np.ndarray | None = None, max_iter: int = 100, tol: float = 1e-12) -> np.ndarray:
+        """Minimise the objective at the current PSD multipliers (if any)."""
         if init is None:
             theta = self.fisher_ridge()
         else:
@@ -168,6 +188,9 @@ class LeafProblem:
         it = 0
         for it in range(1, max_iter + 1):
             g, Hd = self._grad_hess(theta)
+            if self.psd is not None:
+                gp, Hp = self.psd.grad_hess(theta, self.link, self.shared)
+                g, Hd = g + gp, Hd + Hp
             G = g + self.Hpen @ theta.ravel()
             H = Hd + self.Hpen
             accepted = False
@@ -182,10 +205,10 @@ class LeafProblem:
             if not accepted:
                 break
             step = np.max(np.abs(new - theta))
-            done = obj - new_obj <= tol * max(1.0, abs(obj)) and step < 1e-9
+            done = obj - new_obj <= tol * max(1.0, abs(obj)) and (step < 1e-9 or self.psd is not None)
             theta, obj = new, new_obj
             mu = mu / 10 if mu > 1e-12 else 0.0
-            if done or (self.link == "identity" and not self.l1.any()):
+            if done or (self.link == "identity" and not self.l1.any() and self.psd is None):
                 break
         self.n_iter_ = it
         return theta
@@ -195,32 +218,40 @@ class LeafProblem:
         A = A + 1e-12 * np.eye(len(G))            # leaves without rows (inner folds) stay solvable
         if not self.l1.any():
             return x0 - np.linalg.solve(A, G)
-        # L1 part: FISTA with adaptive restart on the (small, dense) quadratic model
-        c = G - A @ x0
-        Lip = float(np.linalg.eigvalsh(A)[-1])
-        t = self.l1 / Lip
-        x = x0.copy()
+        # L1 part: FISTA with adaptive restart on the (small, dense) quadratic model, after a
+        # diagonal (Jacobi) rescaling v = s / d, d = sqrt(diag A): same minimiser, far better
+        # conditioning when one block of A is large (e.g. the PSD term's curvature at high μ).
+        d = np.sqrt(np.maximum(np.diag(A), 1e-300))
+        As = A / np.outer(d, d)
+        c = (G - A @ x0) / d
+        Lip = float(np.linalg.eigvalsh(As)[-1])
+        t = self.l1 / d / Lip
+        x = x0 * d
         z, tk = x.copy(), 1.0
-        for _ in range(50_000):
-            u = z - (A @ z + c) / Lip
+        # exact for the unconstrained problem; looser under the PSD term, whose curvature makes the
+        # model ill-conditioned (the outer step is accepted only if the true objective falls anyway)
+        sub_tol, sub_iter = (1e-13, 50_000) if self.psd is None else (1e-8, 2_000)
+        for _ in range(sub_iter):
+            u = z - (As @ z + c) / Lip
             xn = np.sign(u) * np.maximum(np.abs(u) - t, 0.0)
             tn = (1 + np.sqrt(1 + 4 * tk * tk)) / 2
             if (z - xn) @ (xn - x) > 0:          # restart momentum when it points uphill
                 tn, zn = 1.0, xn
             else:
                 zn = xn + (tk - 1) / tn * (xn - x)
-            if np.max(np.abs(xn - x)) <= 1e-13 * max(1.0, np.max(np.abs(xn))):
+            if np.max(np.abs(xn - x) / d) <= sub_tol * max(1.0, np.max(np.abs(xn / d))):
                 x = xn
                 break
             x, z, tk = xn, zn, tn
-        return x
+        return x / d
 
 
-def fit_leaves(F, y, leaf, L, penalty: Penalty, link: str = "tanh", w=None, init=None,
+def fit_leaves(F, y, leaf, L, penalty: Penalty, link: str = "tanh", w=None, init=None, psd=None,
                **solve_kw) -> tuple[np.ndarray, LeafProblem]:
-    """Fit θ (L, p) jointly over the leaves of one state. Returns (θ, problem)."""
+    """Fit θ (L, p) jointly over the leaves of one state, optionally subject to the PSD
+    constraint `psd` (a `penalty.psd.PSDConstraint`). Returns (θ, problem)."""
     data = LeafData.build(np.asarray(F, float), y, np.asarray(leaf, np.int64), L, w)
-    prob = LeafProblem(data, penalty, link)
+    prob = LeafProblem(data, penalty, link, psd=psd)
     theta = prob.solve(init, **solve_kw)
     if prob.shared:
         theta = np.repeat(theta, L, axis=0)
