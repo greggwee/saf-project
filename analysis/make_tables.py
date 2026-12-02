@@ -1,6 +1,8 @@
 """Write the paper / slides tables from the model results (run_corrlib.py evaluate).
 
-Input: results/corrlib_15min/{oos,selection}.csv. Output: paper/tables/*.tex (slides reuse them).
+Input: results/corrlib_15min/{oos,selection,ablation,hyperparameters,regimes}.csv.
+Output: paper/tables/*.tex (slides reuse them). Each table is a ``tabular`` followed by notes that
+define every column and row (saf.report), so it reads on its own; the paper adds the caption.
 
     python analysis/make_tables.py
     python analysis/make_tables.py --results results/corrlib_15min --out paper/tables
@@ -15,9 +17,16 @@ if str(ROOT) not in sys.path:
 
 import pandas as pd  # noqa: E402
 
-from saf.report import latex_table, oos_table, subperiod_table  # noqa: E402
+from saf.report import (ABLATION_NOTES, HYPERPARAMETER_NOTES, OOS_NOTES, SELECTION_NOTES,  # noqa: E402
+                        SUBPERIOD_NOTES, ablation_table, hyperparameter_table, latex_table, model_notes,
+                        oos_table, selection_table, subperiod_table)
 
 SOURCE = "analysis/make_tables.py"
+R2 = r"$R^2_{\mathrm{rel}}$"
+
+
+def write(path, df, columns, notes):
+    path.write_text(latex_table(df, columns, SOURCE, notes=notes, escape_headers=False))
 
 
 def main():
@@ -30,20 +39,38 @@ def main():
         sys.exit(f"no {res / 'oos.csv'}: run `make model` (or the Modal stages) first")
     out.mkdir(parents=True, exist_ok=True)
     oos = pd.read_csv(res / "oos.csv")
-    (out / "oos.tex").write_text(latex_table(
-        oos_table(oos), [("model", "Model", None), ("R2_EW_pct", "R2 EW (%)", "{:.2f}"),
-                         ("R2_VW_pct", "R2 VW (%)", "{:.2f}"), ("DM_stat", "DM", "{:.2f}"),
-                         ("DM_p", "p", "{:.3f}"), ("BLT_DM_EW", "DM (BLT)", "{:.2f}"), ("T", "T", "{:.0f}")],
-        SOURCE))
-    (out / "oos_subperiods.tex").write_text(latex_table(
-        subperiod_table(oos), [("model", "Model", None), ("period", "Period", None),
-                               ("R2_EW_pct", "R2 EW (%)", "{:.2f}"), ("R2_VW_pct", "R2 VW (%)", "{:.2f}")],
-        SOURCE))
+    full = oos_table(oos)
+    write(out / "oos.tex", full,
+          [("label", "Model", None), ("R2_EW_pct", f"{R2} EW (\\%)", "{:.2f}"),
+           ("R2_VW_pct", f"{R2} VW (\\%)", "{:.2f}"), ("DM_stat", "DM", "{:.2f}"), ("DM_p", "$p$ (HAC)", "{:.3f}"),
+           ("BLT_DM_EW", "DM (BLT)", "{:.2f}"), ("BLT_DM_EW_p", "$p$ (BLT)", "{:.3f}"), ("T", "$T$", "{:.0f}")],
+          [model_notes(full["model"])] + OOS_NOTES)
+    sub = subperiod_table(oos)
+    write(out / "oos_subperiods.tex", sub,
+          [("label", "Model", None), ("period", "Period", None), ("R2_EW_pct", f"{R2} EW (\\%)", "{:.2f}"),
+           ("R2_VW_pct", f"{R2} VW (\\%)", "{:.2f}")],
+          [model_notes(sub["model"])] + SUBPERIOD_NOTES)
     if (res / "selection.csv").exists():
-        sel = pd.read_csv(res / "selection.csv")
-        (out / "selection.tex").write_text(latex_table(
-            sel, [("window", "Window", "{:.0f}"), ("test", "Test months", None), ("selected", "Selected", None),
-                  ("val_R2", "Val. R2", "{:.4f}")], SOURCE))
+        sel = selection_table(pd.read_csv(res / "selection.csv"))
+        write(out / "selection.tex", sel,
+              [("window", "Window", "{:.0f}"), ("test", "Test months", None), ("K", "$K$", "{:.0f}"),
+               ("description", "Selected model", None), ("val_R2_pct", f"Val.\\ {R2} (\\%)", "{:.2f}"),
+               ("best_val_R2_pct", "Best val.\\ (\\%)", "{:.2f}")],
+              SELECTION_NOTES)
+    if (res / "ablation.csv").exists():
+        ab = ablation_table(pd.read_csv(res / "ablation.csv"))
+        write(out / "ablation.tex", ab,
+              [("label", "Component", None), ("best_on_pct", "Best on (\\%)", "{:.2f}"),
+               ("best_off_pct", "Best off (\\%)", "{:.2f}"), ("diff_pct", "Gain (pp)", "{:.2f}"),
+               ("cw_p_value", "CW $p$", "{:.3f}"), ("kept_share", "Kept", "{:.2f}")],
+              ABLATION_NOTES)
+    if (res / "hyperparameters.csv").exists():
+        hp = hyperparameter_table(pd.read_csv(res / "hyperparameters.csv", dtype={"value": str}))
+        write(out / "hyperparameters.tex", hp,
+              [("label", "Hyperparameter", None), ("value", "Value", None), ("n_windows", "Windows", "{:.0f}"),
+               ("mean_best_val_R2_pct", f"Best val.\\ {R2} (\\%)", "{:.2f}"), ("gap_pp", "Gap (pp)", "{:.2f}"),
+               ("share_selected", "Selected", "{:.2f}")],
+              HYPERPARAMETER_NOTES)
     print(f"tables written to {out}")
 
 
