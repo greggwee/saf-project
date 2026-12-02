@@ -1,6 +1,7 @@
 # One command per stage (repo_guidelines.md, section 3). `make help` lists the targets.
 PY ?= python
 SPACE ?= fast
+RESULTS ?= results/corrlib_15min
 
 .PHONY: help install test features model-inputs model modal-inputs modal-fit modal-status \
         modal-evaluate modal-get tables figures paper slides all clean
@@ -37,11 +38,11 @@ modal-evaluate:  ## evaluation on Modal, then copy the results here
 	modal run analysis/modal_corrlib.py --stage evaluate --space $(SPACE)
 	modal volume get --force saf-model /results/corrlib_15min results/
 
-tables:  ## paper/tables/*.tex from results/corrlib_15min/
-	$(PY) analysis/make_tables.py
+tables:  ## paper/tables/*.tex from $(RESULTS)/
+	$(PY) analysis/make_tables.py --results $(RESULTS)
 
-figures:  ## paper/figures/*.pdf from results/corrlib_15min/
-	$(PY) analysis/make_figures.py
+figures:  ## paper/figures/*.pdf from $(RESULTS)/
+	$(PY) analysis/make_figures.py --results $(RESULTS)
 
 paper: tables figures  ## whitepaper PDF (paper/main.pdf)
 	latexmk -pdf -cd -interaction=nonstopmode paper/main.tex
