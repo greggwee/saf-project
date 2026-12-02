@@ -44,20 +44,24 @@ validation and applied to test without refitting.
 
 ## How it works
 
-1. **Regime (set 1).** `regime` ∈ {off, hmm2}. hmm2 is a two-state Gaussian HMM on the raw
-   daily average pair correlation ρ̄_d (`rc_ew`), fitted once on the window's train days
-   (μ_0 < μ_1: calm, stress). A hand-written forward filter runs continuously through
-   validation and test; month t is labelled with the most likely state on its last
-   trading day, and each state's months form its training cluster (a window with fewer than
-   12 months in a state falls back to off).
-2. **Two legs per state.** Leg 1: LightGBM or a random forest. Leg 2: a model tree on
-   symmetric pair characteristics (split by leaf-regression loss, pruned on inner
-   walk-forward folds with refitted HMMs), then tanh-link regressions per leaf, fitted
-   jointly under a cross-leaf variance penalty and a per-leaf elastic net.
+1. **Regime (set 1).** `regime` ∈ {off, hmm2, hmm3, hmm4}: the number of states K is a
+   hyperparameter chosen on validation. hmmK is a K-state Gaussian HMM on the raw daily
+   average pair correlation ρ̄_d (`rc_ew`), fitted once on the window's train days
+   (μ_0 < … < μ_{K−1}: calmest to most stressed). A hand-written forward filter runs
+   continuously through validation and test; month t is labelled with the most likely state
+   on its last trading day, and each state's months form its training cluster (a state with
+   fewer than 12 months makes the window refit with K − 1 states, down to off).
+2. **Two legs per state.** Leg 1: LightGBM or a random forest on the features and pair
+   characteristics. Leg 2: a model tree on the feature space (split by leaf-regression
+   loss, pruned on inner walk-forward folds with refitted HMMs), then tanh-link regressions
+   per leaf, fitted jointly under a cross-leaf variance penalty and a per-leaf elastic net,
+   optionally subject to the PSD constraint on every training month's predicted matrix
+   (augmented Lagrangian).
 3. **Assembly.** Clip, mirror, nearest correlation matrix (Higham).
-4. **Search.** Staged grid per window (HMM, Leg 1, Leg 2, then every on/off permutation of
-   the components), simplest configuration within one HAC standard error of the best
-   validation R²_rel against HAR.
+4. **Search.** Staged per window (HMM K, BLT lasso benchmark, Leg 1, Leg 2, then the
+   ablation of the components); grid search with every on/off permutation (`default`) or
+   random search over the same ranges with a one-at-a-time ablation (`fast`); simplest
+   configuration within one HAC standard error of the best validation R²_rel against HAR.
 5. **Evaluation and tests.** Diebold–Mariano on monthly Frobenius losses (Newey–West, HLN),
    BLT's cross-stock DM, Clark–West for ablation pairs, Driscoll–Kraay coefficient and
    leaf-equality tests on validation months (sample splitting), stability across windows.
@@ -67,10 +71,10 @@ validation and applied to test without refitting.
 | Package | Contents |
 | --- | --- |
 | `inputs/` | `Panel`, `from_corrforecast`, `validate_inputs`, windows, label-interval purge, inner folds |
-| `regime/` | `RegimeModel` (off / hmm2), `forward_filter`, `month_states`, `TimeClusters`, `regime_context` |
+| `regime/` | `RegimeModel` (off / hmmK), `forward_filter`, `month_states`, `TimeClusters`, `regime_context` |
 | `grouping/` | `ModelTree`, `Partition`, split variables, sufficient-statistics ridge |
 | `models/` | `HARModel`, `TreeLeg` (Leg 1), `LocalLinearTree` (Leg 2), penalized NLS solver |
-| `penalty/` | `Penalty`, `cross_leaf_variance`, size-weighted θ̄ |
+| `penalty/` | `Penalty`, `cross_leaf_variance`, size-weighted θ̄, `PSDConstraint` (augmented Lagrangian) |
 | `assembly/` | `to_matrix`, `nearest_correlation`, chunked `project_predictions` |
 | `evaluation/` | Frobenius loss, R²_rel, value weights, reports, `write_corrforecast_predictions` |
 | `significance/` | `diebold_mariano`, `clark_west`, `coefficient_tests`, `leaf_equality_test`, HAC |
@@ -79,5 +83,5 @@ validation and applied to test without refitting.
 | `legacy/` | v1 models kept out of the default search: `PooledLinear`, `SplineVC`, `HybridModel` |
 
 Tests run on the synthetic generator in `saf/corrlib/synthetic.py` (planted two-state regime in
-daily ρ̄, tanh labels, a planted split on |size_i − size_j|, `null=True` for no structure),
+daily ρ̄, tanh labels, a planted split on the feature FRC_m, `null=True` for no structure),
 which can also write corrforecast-format fixtures (`write_corrforecast_run`).
