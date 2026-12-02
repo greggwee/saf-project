@@ -144,3 +144,12 @@ def test_complete_rows_drops_rows_with_a_missing_feature():
     kept, n = complete_rows(pair_frame(pairs, toy_chars()))
     assert n == 2 and len(kept) == len(pairs) - 2
     assert np.isfinite(kept[list(MODEL_FEATURES)].to_numpy()).all()
+
+
+def test_missing_beta_takes_the_cross_sectional_median():
+    pairs, _ = toy_pairs()
+    chars = toy_chars()
+    chars.loc[0, "beta"] = np.nan                         # permno 10; others 0.833, 1.167, 1.5
+    out = pair_frame(pairs, chars).set_index(["i", "j"])
+    assert out.loc[(10, 20), "beta_i"] == pytest.approx(np.median([5 / 6, 7 / 6, 1.5]))
+    assert out[[c for c in SPLIT_VARS if c != "same_sector"]].notna().all().all()
