@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "saf"
 version = "0.1.0"
-description = "Shared library for the SAF project: S&P 500 point-in-time intraday returns"
+description = "Shared library for the SAF project: S&P 500 intraday data, features and the corrlib model stage"
 requires-python = ">=3.10"
 # Kept in line with requirements.txt (exact pins live there; wrds needs pandas <2.3).
 dependencies = ["numpy>=1.26,<2.3", "pandas>=2.2,<2.3", "pyarrow>=15", "pandas_market_calendars>=4.4",
@@ -13,10 +13,13 @@ dependencies = ["numpy>=1.26,<2.3", "pandas>=2.2,<2.3", "pyarrow>=15", "pandas_m
 
 [project.optional-dependencies]
 dev = ["pytest"]
+# saf.corrlib, the model stage (exact pins in requirements-model.txt)
+model = ["scipy>=1.13", "scikit-learn>=1.5", "hmmlearn>=0.3.3", "lightgbm>=4.5", "statsmodels>=0.14"]
 
-[tool.setuptools]
-packages = ["saf"]
+[tool.setuptools.packages.find]
+include = ["saf*"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]
+markers = ["slow: tests that take more than a few seconds"]

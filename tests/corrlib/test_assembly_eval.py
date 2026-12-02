@@ -5,11 +5,11 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from corrlib.assembly import nearest_correlation, project_predictions, to_matrix
-from corrlib.evaluation import (cross_stock_dm, relative_r2, value_weights,
+from saf.corrlib.assembly import nearest_correlation, project_predictions, to_matrix
+from saf.corrlib.evaluation import (cross_stock_dm, relative_r2, value_weights,
                                 write_corrforecast_predictions)
-from corrlib.models import HARModel
-from synth import write_corrforecast_run
+from saf.corrlib.models import HARModel
+from saf.corrlib.synthetic import write_corrforecast_run
 
 
 def _rows(p, w, block):

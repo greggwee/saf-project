@@ -14,7 +14,9 @@ the spec's MUST rules; spec gaps are marked **gap**.
    pyarrow 26.0.1. Nothing in the code is 3.12-specific; `requires-python` is `>=3.12`.
 2. **Layout.** `corrlib.zip` is unpacked into `corrlib_project/` and removed, and
    the v1 `SPEC.md` (repo root and zip) is replaced by spec v3 in
-   `corrlib_project/SPEC.md`, so code and spec live together.
+   `corrlib_project/SPEC.md`, so code and spec live together. On `main` the package
+   moved into the shared library as `saf.corrlib` (repo_guidelines.md: reusable logic lives in
+   `saf/`), its tests to `tests/corrlib/` and this file, the spec and the README to `docs/corrlib/`.
 3. **v1 models.** `PooledLinear`, `SplineVC`, `HybridModel` (and the v1 modules they
    need) live in `corrlib.legacy` on v1's daily `Inputs` API. They are tested
    (`tests/test_legacy.py`) but not part of `SearchSpace`.

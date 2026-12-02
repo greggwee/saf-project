@@ -10,13 +10,13 @@ import statsmodels.api as sm
 from scipy import stats
 from sklearn.ensemble import RandomForestRegressor
 
-from corrlib.grouping import build_split_vars
-from corrlib.models import LocalLinearTree
-from corrlib.models.base import origin_ordinals
-from corrlib.models.tree_leg import TreeLeg, es_split
-from corrlib.names import ALL_FEATURES
-from corrlib.regime import RegimeContext, regime_context, single_state
-from corrlib.significance import (clark_west, coefficient_stability, coefficient_tests, diebold_mariano,
+from saf.corrlib.grouping import build_split_vars
+from saf.corrlib.models import LocalLinearTree
+from saf.corrlib.models.base import origin_ordinals
+from saf.corrlib.models.tree_leg import TreeLeg, es_split
+from saf.corrlib.names import ALL_FEATURES
+from saf.corrlib.regime import RegimeContext, regime_context, single_state
+from saf.corrlib.significance import (clark_west, coefficient_stability, coefficient_tests, diebold_mariano,
                                   driscoll_kraay, leaf_equality_test, long_run_variance, nw_bandwidth)
 
 

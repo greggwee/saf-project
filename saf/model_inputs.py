@@ -1,7 +1,7 @@
-"""Model inputs for corrlib (``corrlib_project/SPEC.md`` v3, "Inputs and notation").
+"""Model inputs for :mod:`saf.corrlib` (``docs/corrlib/SPEC.md`` v3, "Inputs and notation").
 
 Turns the feature panel written by ``data/scripts/build_features.py`` into the files corrlib's
-loader (``corrlib.from_corrforecast``) reads, so the model stage runs on the team's features without
+loader (``saf.corrlib.from_corrforecast``) reads, so the model stage runs on the team's features without
 rebuilding them:
 
     features/pairs/year=<Y>/part.parquet  one row per (origin month t, pair i < j): month (month-end

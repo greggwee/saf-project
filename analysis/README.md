@@ -33,5 +33,5 @@ modal run analysis/modal_corrlib.py --stage evaluate
 modal volume get saf-model /results/corrlib_15min results/
 ```
 
-Install corrlib next to saf for local runs: `pip install -e . -e corrlib_project` (macOS: LightGBM
+Install the model dependencies for local runs: `pip install -e ".[model]"` (macOS: LightGBM
 needs `brew install libomp`).

@@ -19,18 +19,24 @@ saf/                  # shared Python package: the ONLY place reusable logic liv
   universe.py         # S&P 500 PIT segments, monthly universe, symbol mapping (CRSP -> TAQ/Databento)
   wrds.py             # WRDS connection, ~/.pgpass handling, retrying SQL helper
   wrds_pull.py        # non-TAQ WRDS table specs + pull;  wrds_checks.py: checks on the pull
-  grid.py             # 15-min grid construction, midquote snapping, staleness checks
+  grid.py             # 15-min grid constants and construction, NYSE sessions
   returns.py          # intraday log returns, overnight returns, split/dividend adjustment
-  io.py               # parquet read/write, paths, dataset conventions
-  ...                 # analysis modules (realized measures, models, plots) as the project grows
+  realized.py         # daily return blocks, horizon / exponentially weighted realized correlations
+  characteristics.py  # monthly stock characteristics;  links.py: members, gvkey, GICS sector
+  pairs.py factor.py  # pair-month features (25 BLT features, FRC) and target;  folds.py: yearly folds
+  model_inputs.py     # the feature panel in corrlib's input contract (split variables, daily HMM input)
+  corrlib/            # the model stage: regimes, two legs, assembly, significance, rolling search
+  report.py           # LaTeX tables for the paper and slides
 data/                 # one subfolder per data source + the scripts that build them (see data/README.md)
-  scripts/            # thin CLIs: pull_wrds.py, data_getter.py, modal_app.py, build_sp500_pit_ids.py, ...
+  scripts/            # thin CLIs: pull_wrds.py, data_getter.py, modal_app.py, build_features.py, ...
   universe/           # committed: S&P 500 PIT identifier segments
   crsp/ compustat/ ff/ fred/ taq/   # pulled data, gitignored (licences)
+  features/ model_inputs/           # built panels, gitignored (shared on the team Drive)
   meta/               # manifests, schemas, checks of the pulls, gitignored
-analysis/             # thin scripts that produce every table/figure used in the paper and slides
+analysis/             # thin scripts: run the model, produce every table/figure of the paper and slides
+docs/                 # specifications (docs/corrlib/SPEC.md, DECISIONS.md)
 notebooks/            # exploration only; import from saf/, never define reusable logic here
-tests/                # pytest tests for saf/
+tests/                # pytest tests for saf/ (tests/corrlib/ for saf.corrlib)
 paper/                # whitepaper sources (see section 3)
 slides/               # presentation sources (see section 3)
 ```
@@ -105,3 +111,10 @@ See [data/README.md](data/README.md) for what each folder holds and which script
   midquotes on the 15-min grid plus overnight returns.
 - `data/scripts/fetch_sp500_pit_15m.py` -> `data/taq/databento_mid15m/`: alternative source,
   Databento EQUS.MINI `bbo-1m`.
+- `data/scripts/adjust_overnight.py` -> `data/taq/wrds_15min/adjusted/`: CRSP split/dividend
+  adjustment of the overnight returns.
+- `data/scripts/build_features.py` -> `data/features/`: pair-month panel (25 features, target,
+  characteristics, daily blocks).
+- `data/scripts/build_model_inputs.py` -> `data/model_inputs/`: corrlib's inputs from the features.
+- `analysis/run_corrlib.py` (+ `analysis/modal_corrlib.py` on Modal) -> `results/corrlib_15min/`,
+  then `analysis/make_tables.py` -> `paper/tables/`. `make help` lists every step.

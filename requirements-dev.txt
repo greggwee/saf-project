@@ -1,6 +1,7 @@
 # Everything a team member needs locally: runtime pins + the saf package (editable) + tools.
 #   pip install -r requirements-dev.txt
 -r requirements.txt
+-r requirements-model.txt
 -e .
 pytest>=8
 modal>=1.0,<2            # data/scripts/modal_app.py

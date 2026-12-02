@@ -1,7 +1,7 @@
 """End to end: saf feature panel -> build_model_inputs.py -> corrlib (one window) -> evaluation.
 
 Skipped when corrlib's dependencies (hmmlearn, lightgbm, ...) are not installed:
-``pip install -e corrlib_project``.
+``pip install -e ".[model]"``.
 """
 import os
 import subprocess
@@ -17,10 +17,9 @@ from saf.realized import daily_block
 from tests.test_realized import synthetic_month
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "corrlib_project"))
 pytest.importorskip("hmmlearn")
 pytest.importorskip("lightgbm")
-corrlib = pytest.importorskip("corrlib")
+corrlib = pytest.importorskip("saf.corrlib")
 sys.path.insert(0, str(ROOT / "analysis"))
 import run_corrlib  # noqa: E402
 

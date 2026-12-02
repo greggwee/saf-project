@@ -1,29 +1,29 @@
 """
-Lance data_getter.py sur Modal : un conteneur par mois, résultats sur un Volume Modal.
+Run data_getter.py on Modal: one container per month, results on a Modal Volume.
 
-Mise en place (une fois, en local)
+Setup (once, locally)
   pip install modal && modal setup
-  modal secret create wrds WRDS_USERNAME=ethan099 WRDS_PASSWORD='...'
+  modal secret create wrds WRDS_USERNAME=USER WRDS_PASSWORD='...'
   modal volume create taq-15m
-  # Splits/dividendes : régularisés a posteriori en local avec adjust_overnight.py
-  # (ne pas mettre CRSP sur le volume, sinon les jours de split passent à NaN)
+  # Splits / dividends: adjusted afterwards, locally, with adjust_overnight.py
+  # (do not put CRSP on the volume, otherwise split days become NaN)
 
-Fichiers locaux embarqués : data/scripts/data_getter.py, saf/, data/universe/sp500_pit_identifiers_segments.csv
+Local files shipped in the image: data/scripts/data_getter.py, saf/, data/universe/sp500_pit_identifiers_segments.csv
 
-Lancement
-  modal run modal_app.py --check                                # schémas WRDS
-  modal run modal_app.py --start 2016-06 --end 2016-06          # test 1 mois
-  modal run --detach modal_app.py --spawn --start 2008-01 --end 2026-06   # run complet, Mac libre
-  modal run modal_app.py --status --start 2008-01 --end 2026-06           # avancement
-  modal run modal_app.py --overnight-only                                 # à la fin
+Run
+  modal run modal_app.py --check                                # WRDS schemas
+  modal run modal_app.py --start 2016-06 --end 2016-06          # one-month test
+  modal run --detach modal_app.py --spawn --start 2008-01 --end 2026-06   # full run, Mac can sleep
+  modal run modal_app.py --status --start 2008-01 --end 2026-06           # progress
+  modal run modal_app.py --overnight-only                                 # at the end
 
-Ouvertures 09:30 seules (période 2008-2017 du coéquipier) -> volume /data_wrds_opens/
-  modal run modal_app.py --opens --test-day 2012-06-15                       # chronométrer 1 séance
+09:30 opens only (the teammate's 2008-2017 period) -> volume /data_wrds_opens/
+  modal run modal_app.py --opens --test-day 2012-06-15                       # time one session
   modal run --detach modal_app.py --opens --spawn --start 2008-01 --end 2017-12
   modal run modal_app.py --opens --status --start 2008-01 --end 2017-12
   modal volume get taq-15m /data_wrds_opens ./
 
-Récupérer les résultats puis régulariser les splits/dividendes en local
+Fetch the results, then adjust splits / dividends locally
   modal volume get taq-15m /data_wrds_15min ./
   python adjust_overnight.py --data-dir data_wrds_15min/with_overnight --crsp-dir crsp_dsf_v2
 """
@@ -39,10 +39,10 @@ OUT_SUBDIR = "data_wrds_15min"
 CRSP_SUBDIR = "crsp_dsf_v2"
 SEGMENTS = "sp500_pit_identifiers_segments.csv"
 
-# Conteneurs simultanés = connexions WRDS simultanées. WRDS limite le nombre de connexions
-# par utilisateur et chaque nouveau conteneur peut déclencher une validation Duo : rester bas.
+# Concurrent containers = concurrent WRDS connections. WRDS limits connections per user and
+# each new container can trigger a Duo approval: keep this low.
 MAX_CONTAINERS = 4
-MONTH_TIMEOUT = 3 * 3600          # mesuré : ~130 s/jour -> ~45 min/mois ; marge x4
+MONTH_TIMEOUT = 3 * 3600          # measured: ~130 s/day -> ~45 min/month; x4 margin
 
 here = Path(__file__).parent
 image = (
@@ -58,13 +58,13 @@ app = modal.App(APP_NAME, image=image)
 vol = modal.Volume.from_name(VOLUME_NAME, create_if_missing=True)
 wrds_secret = modal.Secret.from_name("wrds", required_keys=["WRDS_USERNAME", "WRDS_PASSWORD"])
 
-# IP de sortie fixe (si WRDS/Duo bloque les IP changeantes) : créer un Proxy dans le tableau de
-# bord Modal puis décommenter `proxy=PROXY` dans les décorateurs ci-dessous.
+# Fixed egress IP (if WRDS/Duo blocks changing IPs): create a Proxy in the Modal dashboard, then
+# uncomment `proxy=PROXY` in the decorators below.
 # PROXY = modal.Proxy.from_name("wrds-proxy")
 
 
 def _setup():
-    """Écrit ~/.pgpass depuis le secret (aucune invite) et configure data_getter."""
+    """Write ~/.pgpass from the secret (no prompt) and configure data_getter."""
     import logging
     import os
     import stat
@@ -109,7 +109,7 @@ OPENS_SUBDIR = "data_wrds_opens"
 @app.function(secrets=[wrds_secret], volumes={MOUNT: vol}, timeout=MONTH_TIMEOUT,
               max_containers=MAX_CONTAINERS, cpu=1, memory=2048)   # , proxy=PROXY
 def run_opens_month(month: str) -> dict:
-    """Ouvertures 09:30 seules d'un mois -> /data_wrds_opens/YYYY-MM.parquet sur le volume."""
+    """09:30 opens only for one month -> /data_wrds_opens/YYYY-MM.parquet on the volume."""
     dg = _setup()
     out_dir = Path(MOUNT) / OPENS_SUBDIR
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -134,7 +134,7 @@ def run_test_day(day: str, opens: bool):
 
 @app.function(secrets=[wrds_secret], volumes={MOUNT: vol}, timeout=6 * 3600, cpu=2, memory=16384)
 def run_overnight():
-    """Séquentiel : la clôture de chaque mois sert à l'ouverture du suivant."""
+    """Sequential: each month's last close is needed for the next month's first open."""
     dg = _setup()
     vol.reload()
     dg.overnight(Path(MOUNT) / OUT_SUBDIR)
@@ -176,38 +176,38 @@ def main(start: str = "2016-06", end: str = "2016-06", check: bool = False,
         return
     if status:
         s = run_status.remote(start, end, opens)
-        print(f"terminés {len(s['done'])}, restants {len(s['todo'])}, échecs {len(s['failed'])}")
+        print(f"done {len(s['done'])}, remaining {len(s['todo'])}, failed {len(s['failed'])}")
         if s["todo"]:
-            print("restants :", " ".join(s["todo"][:30]), "..." if len(s["todo"]) > 30 else "")
+            print("remaining:", " ".join(s["todo"][:30]), "..." if len(s["todo"]) > 30 else "")
         for k, v in s["failed"].items():
             print(" ", k, v)
         return
     if spawn:
-        # Envoie tous les mois puis rend la main : le Mac peut s'éteindre (avec --detach).
+        # Submit every month and return: the Mac can sleep (with --detach).
         months = [str(m) for m in pd.period_range(start, end, freq="M")]
         (run_opens_month if opens else run_month).spawn_map(months)
-        print(f"{len(months)} mois envoyés ({MAX_CONTAINERS} conteneurs max). Suivi : "
+        print(f"{len(months)} months submitted ({MAX_CONTAINERS} containers max). Progress: "
               f"modal run modal_app.py --status{' --opens' if opens else ''} --start {start} --end {end} ; "
-              "puis, une fois tout terminé : modal run modal_app.py --overnight-only")
+              "then, once everything is done: modal run modal_app.py --overnight-only")
         return
-    if opens:   # sans --spawn : mois par mois, logs affichés
+    if opens:   # without --spawn: month by month, logs shown
         for m in pd.period_range(start, end, freq="M"):
             print(run_opens_month.remote(str(m)))
         return
     if not overnight_only:
         months = [str(m) for m in pd.period_range(start, end, freq="M")]
-        print(f"{len(months)} mois, {MAX_CONTAINERS} conteneurs max")
+        print(f"{len(months)} months, {MAX_CONTAINERS} containers max")
         results = []
         for r in run_month.map(months, order_outputs=False, return_exceptions=True):
             if isinstance(r, Exception):
-                print("ERREUR conteneur :", repr(r)[:300])
+                print("container ERROR:", repr(r)[:300])
                 results.append({"month": None, "status": "error", "error": repr(r)[:300]})
             else:
-                print(r["month"], r["status"], f"{r.get('n_failed', 0)} échecs")
+                print(r["month"], r["status"], f"{r.get('n_failed', 0)} failures")
                 results.append(r)
         pd.DataFrame(results).to_csv(f"modal_run_{start}_{end}.csv", index=False)
         bad = [r for r in results if r["status"] in ("failed", "error") or r.get("n_failed")]
-        print(f"Terminé : {len(bad)} mois avec erreurs -> modal_run_{start}_{end}.csv")
+        print(f"Done: {len(bad)} months with errors -> modal_run_{start}_{end}.csv")
     if not no_overnight:
         run_overnight.remote()
-        print("Overnight calculés -> volume", VOLUME_NAME, f"/{OUT_SUBDIR}/with_overnight")
+        print("Overnight returns computed -> volume", VOLUME_NAME, f"/{OUT_SUBDIR}/with_overnight")

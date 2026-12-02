@@ -40,10 +40,8 @@ image = (
     modal.Image.debian_slim(python_version="3.12")
     .apt_install("libgomp1")                                          # LightGBM's OpenMP runtime
     .pip_install_from_requirements(str(root / "requirements.txt"))    # saf's pinned stack
-    .pip_install("scipy>=1.13", "scikit-learn>=1.5", "hmmlearn>=0.3.3", "lightgbm>=4.5",
-                 "statsmodels>=0.14")                                 # corrlib_project/pyproject.toml
+    .pip_install_from_requirements(str(root / "requirements-model.txt"))   # saf.corrlib's stack
     .add_local_dir(root / "saf", "/root/saf")
-    .add_local_dir(root / "corrlib_project" / "corrlib", "/root/corrlib_project/corrlib")
     .add_local_file(root / "data" / "scripts" / "build_model_inputs.py", "/root/data/scripts/build_model_inputs.py")
     .add_local_file(root / "analysis" / "run_corrlib.py", "/root/analysis/run_corrlib.py")
 )
@@ -52,7 +50,7 @@ vol = modal.Volume.from_name(VOLUME_NAME, create_if_missing=True)
 
 
 def _runner():
-    sys.path[:0] = ["/root", "/root/corrlib_project", "/root/analysis"]
+    sys.path[:0] = ["/root", "/root/analysis"]
     import logging
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     import run_corrlib
@@ -71,7 +69,7 @@ def build_inputs():
 def windows():
     """(usable window numbers, printable table)."""
     _runner()                                        # sets sys.path
-    from corrlib import from_corrforecast
+    from saf.corrlib import from_corrforecast
     panel = from_corrforecast(INPUTS, validate=False)
     lines = [f"{w.window:3d} train {w.train[0]}..{w.train[1]}  val {w.val[0]}..{w.val[1]}  "
              f"test {w.test[0]}..{w.test[1]}  {'usable' if w.usable else w.reason}" for w in panel.windows]

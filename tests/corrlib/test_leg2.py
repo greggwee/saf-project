@@ -7,14 +7,14 @@ import pytest
 from scipy.optimize import least_squares
 from sklearn.linear_model import Ridge
 
-from corrlib.grouping import ModelTree, build_split_vars, ridge_solve, suff_stats
-from corrlib.grouping.tree import _bin_stats
-from corrlib.models import LocalLinearTree, fit_leaves
-from corrlib.models.base import origin_ordinals, pair_codes
-from corrlib.models.nls import LeafData, LeafProblem
-from corrlib.penalty import Penalty, cross_leaf_variance, theta_bar
-from corrlib.regime import regime_context
-from corrlib.sampling import subsample_pairs
+from saf.corrlib.grouping import ModelTree, build_split_vars, ridge_solve, suff_stats
+from saf.corrlib.grouping.tree import _bin_stats
+from saf.corrlib.models import LocalLinearTree, fit_leaves
+from saf.corrlib.models.base import origin_ordinals, pair_codes
+from saf.corrlib.models.nls import LeafData, LeafProblem
+from saf.corrlib.penalty import Penalty, cross_leaf_variance, theta_bar
+from saf.corrlib.regime import regime_context
+from saf.corrlib.sampling import subsample_pairs
 
 
 @pytest.fixture(scope="module")

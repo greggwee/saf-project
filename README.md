@@ -1,0 +1,67 @@
+# SAF project: regime-aware forecasting of S&P 500 correlations
+
+Team project for Statistical Aspects of Finance (Columbia). We replicate and extend
+Bollerslev, Li & Tang (Management Science 2026, `Bollerslev.pdf`): next-month realized
+correlations of every pair of the point-in-time S&P 500, from 15-minute NBBO midquote returns
+plus an overnight return, forecast with a regime-aware two-leg model.
+
+How the repo is organised and how we work (branches, commits, PRs, paper as code):
+[repo_guidelines.md](repo_guidelines.md).
+
+## Pipeline
+
+```
+WRDS TAQ + CRSP/Compustat/FF ──► data/taq, data/crsp, ...        data/scripts/data_getter.py, pull_wrds.py
+   15-min grid + overnight     ──► data/taq/wrds_15min/adjusted   data/scripts/adjust_overnight.py
+   pair-month features         ──► data/features/                 data/scripts/build_features.py
+   corrlib inputs              ──► data/model_inputs/             data/scripts/build_model_inputs.py
+   model, per rolling window   ──► results/corrlib_15min/         analysis/run_corrlib.py | modal_corrlib.py
+   tables                      ──► paper/tables/                  analysis/make_tables.py
+   whitepaper, slides          ──► paper/main.pdf, slides/        make paper, make slides
+```
+
+Data is never committed (WRDS / Databento licences). The built `features/` folder is shared on the
+team Drive, so the model stage runs without WRDS access. See [data/README.md](data/README.md) for
+every dataset and how to rebuild it.
+
+## Setup
+
+```bash
+pip install -r requirements-dev.txt     # saf (editable) + model extras + pytest, modal
+make test                               # every test, synthetic data only (~2 min)
+```
+
+macOS: LightGBM needs OpenMP (`brew install libomp`). LaTeX (`latexmk`) is needed for
+`make paper` / `make slides`.
+
+## Running the model (15-min grid)
+
+Put the Drive `features/` folder in `data/features/`, then locally:
+
+```bash
+make model-inputs        # data/features -> data/model_inputs
+make model               # every window, then the evaluation (SPACE=fast by default)
+make all                 # tables, paper, slides
+```
+
+or on Modal, one container per rolling window (see [analysis/README.md](analysis/README.md)):
+
+```bash
+modal volume create saf-model && modal volume put saf-model data/features /features
+make modal-inputs && make modal-fit      # then `make modal-status` until every window is done
+make modal-evaluate && make all
+```
+
+`make help` lists every target.
+
+## Layout
+
+| Folder | Contents |
+| --- | --- |
+| `saf/` | the shared library: universe, WRDS, grid, returns, realized measures, features, model inputs, `saf.corrlib` (model stage), report tables |
+| `data/scripts/` | thin CLIs that pull and build the datasets |
+| `analysis/` | thin CLIs that run the model and write the tables of the paper and slides |
+| `docs/corrlib/` | model specification (`SPEC.md`), design decisions, model README |
+| `paper/`, `slides/` | LaTeX sources; tables come from `analysis/make_tables.py` |
+| `tests/` | pytest on synthetic data (`tests/corrlib/` for the model) |
+| `notebooks/` | exploration only |
