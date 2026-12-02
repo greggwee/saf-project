@@ -1,28 +1,28 @@
 #!/usr/bin/env python3
 """
-Grille 15 min de midquotes NBBO (WRDS TAQ millisecondes) pour l'univers S&P 500 PIT.
-Version script de data_getter.ipynb, pour tourner sans surveillance sur une VM.
+15-min grid of NBBO midquotes (WRDS TAQ millisecond) for the point-in-time S&P 500 universe.
+Script version of data_getter.ipynb, to run unattended on a VM.
 
-Méthode (Bollerslev, Li & Tang, Management Science 2026) : midquote NBBO, 27 points par séance
-(09:30 -> 16:00 ET ; 15 points les demi-séances), plus un rendement overnight.
-Aucun filtre de nom n'est appliqué (share code 10/11, prix 1-1000 $, >= 100 transactions/jour).
+Method (Bollerslev, Li & Tang, Management Science 2026): NBBO midquote, 27 points per session
+(09:30 -> 16:00 ET; 15 points on half days), plus an overnight return.
+No name filter is applied (share code 10/11, price $1-1000, >= 100 trades/day).
 
-Connexion WRDS sans invite : le script exige ~/.pgpass (voir --init-pgpass) et n'ouvre jamais
-de prompt. Si la connexion tombe, il se reconnecte et retente UNE seule fois.
+Prompt-free WRDS connection: the script requires ~/.pgpass (see --init-pgpass) and never opens a
+prompt. If the connection drops, it reconnects and retries ONCE.
 
 Usage
-  # une fois, en interactif sur la VM (crée ~/.pgpass, chmod 600)
-  python data_getter.py --init-pgpass --wrds-user ethan099
-  # vérifier les schémas TAQ / lien CRSP-TAQM
-  python data_getter.py --check --wrds-user ethan099
-  # test sur un mois
-  python data_getter.py --start 2016-06 --end 2016-06 --wrds-user ethan099
-  # run complet, détaché de la session SSH
-  nohup python data_getter.py --start 2008-01 --end 2026-06 --wrds-user ethan099 > run.log 2>&1 &
-  # ouvertures 09:30 seules (ex. 2008-2017), après un test d'une séance
-  python data_getter.py --opens --test-day 2012-06-15 --wrds-user lf2883
-  python data_getter.py --opens --start 2008-01 --end 2017-12 --wrds-user lf2883   # -> data/taq/wrds_opens/
-  # rendements overnight (après téléchargement ; ne nécessite pas WRDS)
+  # once, interactively on the VM (creates ~/.pgpass, chmod 600)
+  python data_getter.py --init-pgpass --wrds-user USER
+  # check the TAQ schemas / CRSP-TAQM link
+  python data_getter.py --check --wrds-user USER
+  # one-month test
+  python data_getter.py --start 2016-06 --end 2016-06 --wrds-user USER
+  # full run, detached from the SSH session
+  nohup python data_getter.py --start 2008-01 --end 2026-06 --wrds-user USER > run.log 2>&1 &
+  # 09:30 opens only (e.g. 2008-2017), after a one-session test
+  python data_getter.py --opens --test-day 2012-06-15 --wrds-user USER
+  python data_getter.py --opens --start 2008-01 --end 2017-12 --wrds-user USER   # -> data/taq/wrds_opens/
+  # overnight returns (after the download; no WRDS needed)
   python data_getter.py --overnight-only --crsp-dsf-dir crsp_dsf_v2
 """
 import argparse
@@ -41,16 +41,16 @@ from saf.universe import crsp_to_taq_symbol, get_monthly_universe, load_segments
 from saf.wrds import PGPASS_HOST, PGPASS_PORT, WrdsSession, init_pgpass, pgpass_ok  # noqa: F401
 
 log = logging.getLogger("data_getter")
-DATA_DIR = Path(__file__).resolve().parents[1]                     # dossier data/ du repo
+DATA_DIR = Path(__file__).resolve().parents[1]                     # the repo's data/ folder
 SEGMENTS = DATA_DIR / "universe" / "sp500_pit_identifiers_segments.csv"
 conn = None
 _session = None
 WRDS_USER = None
 
 
-# ---------------------------------------------------------------- connexion WRDS
+# ---------------------------------------------------------------- WRDS connection
 def connect():
-    """Connexion WRDS sans invite (voir saf.wrds.WrdsSession)."""
+    """Prompt-free WRDS connection (see saf.wrds.WrdsSession)."""
     global conn, _session
     if _session is None or _session.user != WRDS_USER:
         _session = WrdsSession(WRDS_USER, log=log)
@@ -59,30 +59,30 @@ def connect():
 
 
 def sql(query, params=None, date_cols=None, retries=1):
-    """raw_sql avec UNE reconnexion + nouvelle tentative si la connexion est coupée.
-    Si la seconde tentative échoue, l'erreur remonte (le jour est noté dans failed.csv)."""
+    """raw_sql with ONE reconnect + retry if the connection drops.
+    If the second attempt fails, the error propagates (the day is recorded in failed.csv)."""
     global conn
     out = _session.sql(query, params=params, date_cols=date_cols, retries=retries)
     conn = _session.conn
     return out
 
 
-# ---------------------------------------------------------------- univers
-# 1. Univers PIT (sortie de build_sp500_pit_ids.py). Aucun filtre de nom appliqué ici.
-#    Filtres de l'article (documentés, NON appliqués) : NYSE/NASDAQ/AMEX, share code 10/11,
-#    prix 1–1000 $, >= 100 transactions/jour, historique complet 2000–2020.
+# ---------------------------------------------------------------- universe
+# 1. PIT universe (output of build_sp500_pit_ids.py). No name filter is applied here.
+#    The paper's filters (documented, NOT applied): NYSE/NASDAQ/AMEX, share code 10/11,
+#    price $1-1000, >= 100 trades/day, full 2000-2020 history.
 
-# ---------------------------------------------------------------- symboles
-# 4. Correspondance PERMNO -> (sym_root, sym_suffix), jour par jour.
-#    Source principale : table de lien WRDS CRSP-TAQM (PIT). Repli : tickers CRSP du segment.
+# ---------------------------------------------------------------- symbols
+# 4. PERMNO -> (sym_root, sym_suffix) mapping, day by day.
+#    Main source: the WRDS CRSP-TAQM link table (PIT). Fallback: the segment's CRSP tickers.
 LINK_TABLE = "wrdsapps_link_crsp_taqm.taqmclink"
 LINK_DATE, LINK_PERMNO, LINK_ROOT, LINK_SUFFIX = "date", "permno", "sym_root", "sym_suffix"
-LINK_MATCH = "match_lvl"          # None si la colonne n'existe pas
+LINK_MATCH = "match_lvl"          # None if the column does not exist
 USE_LINK = True
 
 
 def get_symbol_map(month, universe, trading_days):
-    """DataFrame [date, permno, sym_root, sym_suffix, map_source] pour les jours du mois."""
+    """DataFrame [date, permno, sym_root, sym_suffix, map_source] for the days of the month."""
     permnos = tuple(int(p) for p in universe["permno"].unique())
     start, end = min(trading_days), max(trading_days)
     link = pd.DataFrame()
@@ -96,7 +96,7 @@ def get_symbol_map(month, universe, trading_days):
                 f"WHERE {LINK_DATE} BETWEEN %(s)s AND %(e)s AND {LINK_PERMNO} IN %(p)s",
                 params={"s": start.date(), "e": end.date(), "p": permnos}, date_cols=["date"])
         except Exception as e:
-            log.warning("lien CRSP-TAQ indisponible (%s) -> repli tickers CRSP", e)
+            log.warning("CRSP-TAQ link unavailable (%s) -> falling back to CRSP tickers", e)
             link = pd.DataFrame()
     if not link.empty:
         link["sym_root"] = link["sym_root"].str.strip()
@@ -105,7 +105,7 @@ def get_symbol_map(month, universe, trading_days):
             link = link.sort_values("match_lvl")
         link = link.drop_duplicates(["date", "permno"]).assign(map_source="link")
 
-    # repli pour les (jour, PERMNO) absents du lien
+    # fallback for (day, PERMNO) missing from the link
     rows = []
     for r in universe.itertuples():
         root, suffix = crsp_to_taq_symbol(r.crsp_ticker, r.crsp_tradingsymbol, r.shareclass)
@@ -120,19 +120,19 @@ def get_symbol_map(month, universe, trading_days):
 
 
 # ---------------------------------------------------------------- NBBO
-# 5. Grille 15 min de midquotes NBBO pour un jour.
-#    Points : 09:30, 09:45, ..., clôture (16:00 ou 13:00 les demi-séances) -> 27 points / jour normal.
-#    09:30 = première cotation NBBO valide à partir de l'ouverture (fenêtre OPEN_WINDOW).
-#    t > 09:30 = dernière NBBO valide strictement avant t, propagée si la NBBO n'a pas changé.
+# 5. 15-min grid of NBBO midquotes for one day.
+#    Points: 09:30, 09:45, ..., close (16:00, or 13:00 on half days) -> 27 points on a normal day.
+#    09:30 = first valid NBBO quote from the open (OPEN_WINDOW window).
+#    t > 09:30 = last valid NBBO strictly before t, carried forward while the NBBO is unchanged.
 FREQ = "15min"
-OPEN_WINDOW = "00:05:00"      # cherche la cotation d'ouverture dans [09:30, 09:35)
-BATCH_SIZE = 1000             # symboles par requête (1000 = tout l'univers en une requête/jour)
+OPEN_WINDOW = "00:05:00"      # look for the opening quote in [09:30, 09:35)
+BATCH_SIZE = 1000             # symbols per query (1000 = the whole universe in one query per day)
 
 
 def _nbbo_query(table, roots, seconds, market_close):
-    """UNE requête par jour (une seule lecture de la table) :
-    - dernière NBBO valide de chaque tranche de 15 min, étiquetée à la fin de la tranche ;
-    - première NBBO valide de [09:30, 09:30 + OPEN_WINDOW), étiquetée bucket_end = -1."""
+    """ONE query per day (a single read of the table):
+    - last valid NBBO of each 15-min bucket, labelled with the bucket end;
+    - first valid NBBO of [09:30, 09:30 + OPEN_WINDOW), labelled bucket_end = -1."""
     sql_ = f"""
         WITH q AS (
             SELECT sym_root, sym_suffix, time_m,
@@ -160,7 +160,7 @@ def _nbbo_query(table, roots, seconds, market_close):
 
 
 def build_day_grid(date, symmap_day, last, opn, freq, market_close):
-    """Assemble la grille d'un jour à partir des deux résultats SQL (testable hors WRDS)."""
+    """Assemble one day's grid from the two SQL results (testable without WRDS)."""
     date = pd.Timestamp(date).normalize()
     close_ts = date + pd.Timedelta(market_close)
     grid_times = pd.date_range(date + pd.Timedelta("09:30:00"), close_ts, freq=freq)
@@ -171,14 +171,14 @@ def build_day_grid(date, symmap_day, last, opn, freq, market_close):
     opn = opn.assign(grid_time=grid_times[0])
     q = pd.concat([opn, last.drop(columns="bucket_end")], ignore_index=True)
     q["quote_time"] = date + pd.to_timedelta(q["quote_time"].astype(str))
-    q[["bid", "ask"]] = q[["bid", "ask"]].astype(float)      # NUMERIC TAQ -> Decimal sinon
+    q[["bid", "ask"]] = q[["bid", "ask"]].astype(float)      # TAQ NUMERIC -> Decimal otherwise
 
     sm = symmap_day[["permno", "sym_root", "sym_suffix", "map_source"]]
     q = q.merge(sm, on=["sym_root", "sym_suffix"], how="inner")
     full = (sm.assign(_k=1).merge(pd.DataFrame({"grid_time": grid_times, "_k": 1}), on="_k").drop(columns="_k"))
     full = full.merge(q[["permno", "grid_time", "quote_time", "bid", "ask"]], on=["permno", "grid_time"], how="left")
     full = full.sort_values(["permno", "grid_time"])
-    # la NBBO reste valable tant qu'elle ne change pas : propagation dans la journée
+    # the NBBO stays valid until it changes: carry forward within the day
     full[["quote_time", "bid", "ask"]] = full.groupby("permno")[["quote_time", "bid", "ask"]].ffill()
     full["date"] = date
     full["stale_sec"] = (full["grid_time"] - full["quote_time"]).dt.total_seconds()
@@ -206,13 +206,13 @@ def get_nbbo_day(date, symmap_day, freq=FREQ, market_close="16:00:00"):
                           res[is_open].drop(columns="bucket_end").copy(), freq, market_close)
 
 
-# ---------------------------------------------------------------- mode ouvertures seules
+# ---------------------------------------------------------------- opens-only mode
 OPENS_SUBDIR = "wrds_opens"            # under data/taq/ (local); the Modal volume uses its own name
 
 
 def _open_query(table, roots):
-    """Première NBBO valide de [09:30, 09:30 + OPEN_WINDOW) par symbole : une ligne par symbole.
-    Ne lit que les premières minutes de la table (stockage colonnaire WRDS)."""
+    """First valid NBBO of [09:30, 09:30 + OPEN_WINDOW) per symbol: one row per symbol.
+    Reads only the first minutes of the table (WRDS columnar storage)."""
     q = f"""
         SELECT DISTINCT ON (sym_root, sym_suffix)
                sym_root, sym_suffix, time_m AS quote_time,
@@ -228,7 +228,7 @@ def _open_query(table, roots):
 
 
 def get_open_day(date, symmap_day):
-    """Point 09:30 d'une séance, même règle que build_day_grid, clé PERMNO."""
+    """The 09:30 point of one session, same rule as build_day_grid, keyed by PERMNO."""
     date = pd.Timestamp(date).normalize()
     table = f"taqm_{date.year}.complete_nbbo_{date:%Y%m%d}"
     roots_all = sorted(symmap_day["sym_root"].unique())
@@ -240,7 +240,7 @@ def get_open_day(date, symmap_day):
     o["sym_root"] = o["sym_root"].str.strip()
     o["sym_suffix"] = o["sym_suffix"].fillna("").str.strip()
     sm = symmap_day[["permno", "sym_root", "sym_suffix", "map_source"]]
-    out = sm.merge(o, on=["sym_root", "sym_suffix"], how="left")      # PERMNO sans ouverture -> NaN
+    out = sm.merge(o, on=["sym_root", "sym_suffix"], how="left")      # PERMNO without an open -> NaN
     out["date"] = date
     out["grid_time"] = (date + pd.Timedelta("09:30:00")).tz_localize("America/New_York")
     qt = pd.to_timedelta(out["quote_time"].astype(str), errors="coerce")
@@ -253,8 +253,8 @@ def get_open_day(date, symmap_day):
 
 
 def download_opens(df, start, end, out_dir):
-    """Ouvertures 09:30 seules, un parquet par mois (reprenable). Même univers et même
-    correspondance PERMNO -> symbole que download()."""
+    """09:30 opens only, one parquet per month (resumable). Same universe and same
+    PERMNO -> symbol mapping as download()."""
     import pandas_market_calendars as mcal
     nyse = mcal.get_calendar("NYSE")
     failed = {}
@@ -277,38 +277,38 @@ def download_opens(df, start, end, out_dir):
                     o = get_open_day(d, sm)
                 except Exception as e:
                     failed[str(d.date())] = str(e)[:200]
-                    log.error("ouverture %s : %s", d.date(), e)
+                    log.error("open %s: %s", d.date(), e)
                     continue
                 got = int(o["mid"].notna().sum())
-                log.info("  ouverture %s : %d/%d PERMNO, %.1fs", d.date(), got, len(sm), time.time() - t_day)
+                log.info("  open %s: %d/%d PERMNO, %.1fs", d.date(), got, len(sm), time.time() - t_day)
                 coverage.append((d.date(), len(sm), got))
                 parts.append(o)
             if not parts:
-                raise ValueError("aucune séance récupérée")
+                raise ValueError("no session retrieved")
             out = pd.concat(parts, ignore_index=True)
             tmp = filepath.with_suffix(".tmp.parquet")
             out.to_parquet(tmp, index=False, compression="snappy")
             tmp.replace(filepath)
             pd.DataFrame(coverage, columns=["date", "permno_expected", "permno_with_open"]) \
               .to_csv(out_dir / f"{month_str}_coverage.csv", index=False)
-            log.info("%s ouvertures : %d séances, %.0fs", month_str, len(parts), time.time() - t0)
+            log.info("%s opens: %d sessions, %.0fs", month_str, len(parts), time.time() - t0)
         except Exception as e:
             failed[month_str] = str(e)[:200]
-            log.error("mois %s : %s", month_str, e)
+            log.error("month %s: %s", month_str, e)
     if failed:
         ff = out_dir / f"failed_{start}_{end}.csv"
         pd.Series(failed, name="error").to_csv(ff, index_label="period")
-        log.warning("%d échecs -> %s", len(failed), ff)
+        log.warning("%d failures -> %s", len(failed), ff)
     return failed
 
 
 def test_day(df, day, opens):
-    """Chronomètre une seule séance (ouvertures seules ou grille complète) ; n'écrit rien."""
+    """Time a single session (opens only or full grid); writes nothing."""
     import pandas_market_calendars as mcal
     d = pd.Timestamp(day).normalize()
     sched = mcal.get_calendar("NYSE").schedule(start_date=d.date(), end_date=d.date())
     if sched.empty:
-        sys.exit(f"{d.date()} n'est pas une séance NYSE")
+        sys.exit(f"{d.date()} is not an NYSE session")
     universe = get_monthly_universe(df, d.strftime("%Y-%m"))
     sm = get_symbol_map(d.strftime("%Y-%m"), universe, pd.DatetimeIndex([d]))
     t0 = time.time()
@@ -320,20 +320,20 @@ def test_day(df, day, opens):
         out = get_nbbo_day(d, sm, FREQ, close)
         got = out.dropna(subset=["mid"])["permno"].nunique()
     dt_ = time.time() - t0
-    log.info("TEST %s (%s) : %d/%d PERMNO, %.1fs -> ~%.1f h pour 2 520 séances sur 1 conteneur",
-             d.date(), "ouvertures" if opens else "grille complète", got, len(sm), dt_, dt_ * 2520 / 3600)
+    log.info("TEST %s (%s): %d/%d PERMNO, %.1fs -> ~%.1f h for 2,520 sessions on 1 container",
+             d.date(), "opens" if opens else "full grid", got, len(sm), dt_, dt_ * 2520 / 3600)
     return out
 
 
 # ---------------------------------------------------------------- overnight
-# 7. Rendement overnight (clôture 16:00/13:00 de la veille -> 09:30), mois par mois en
-#    reportant la dernière clôture d'un mois sur l'autre. Brut : NON ajusté des splits/dividendes.
-#    Recommandé : laisser brut et régulariser après coup avec adjust_overnight.py.
-#    Si CRSP_DSF_DIR est renseigné, les jours de split (dlyfacprc != 1) sont mis à NaN.
-CRSP_DSF_DIR = DATA_DIR / "crsp"   # crsp_dsf_v2_*.parquet (pull_wrds.py) ; --crsp-dsf-dir pour changer
+# 7. Overnight return (previous 16:00/13:00 close -> 09:30), month by month, carrying a month's
+#    last close into the next. Raw: NOT adjusted for splits / dividends.
+#    Recommended: keep it raw and adjust afterwards with adjust_overnight.py.
+#    If CRSP_DSF_DIR is set, split days (dlyfacprc != 1) are set to NaN.
+CRSP_DSF_DIR = DATA_DIR / "crsp"   # crsp_dsf_v2_*.parquet (pull_wrds.py); change with --crsp-dsf-dir
 
 
-# ---------------------------------------------------------------- boucle mensuelle
+# ---------------------------------------------------------------- monthly loop
 def download(df, start, end, out_dir):
     import pandas_market_calendars as mcal
     nyse = mcal.get_calendar("NYSE")
@@ -349,7 +349,7 @@ def download(df, start, end, out_dir):
             schedule = nyse.schedule(start_date=month.start_time.date(), end_date=month.end_time.date())
             days = pd.DatetimeIndex(schedule.index).normalize()
             symmap = get_symbol_map(month_str, universe, days)
-            log.info("%s : %d PERMNO, %d séances, lien CRSP-TAQ %d/%d (jour, PERMNO)", month_str,
+            log.info("%s: %d PERMNO, %d sessions, CRSP-TAQ link %d/%d (day, PERMNO)", month_str,
                      universe["permno"].nunique(), len(days), int((symmap["map_source"] == "link").sum()), len(symmap))
             monthly, coverage = [], []
             for date, session in schedule.iterrows():
@@ -361,41 +361,41 @@ def download(df, start, end, out_dir):
                     day = get_nbbo_day(d, sm, FREQ, market_close)
                 except Exception as e:
                     failed[str(d.date())] = str(e)[:200]
-                    log.error("jour %s : %s", d.date(), e)
+                    log.error("day %s: %s", d.date(), e)
                     continue
                 got = day.dropna(subset=["mid"])["permno"].nunique()
-                log.info("  %s : %d/%d PERMNO avec mid, %.0fs", d.date(), got, len(sm), time.time() - t_day)
+                log.info("  %s: %d/%d PERMNO with a mid, %.0fs", d.date(), got, len(sm), time.time() - t_day)
                 coverage.append((d.date(), len(sm), got, int((sm["map_source"] == "crsp").sum())))
                 monthly.append(day)
             if not monthly:
-                raise ValueError("aucun jour récupéré")
+                raise ValueError("no day retrieved")
             out = pd.concat(monthly, ignore_index=True)
             tmp = filepath.with_suffix(".tmp.parquet")
             out.to_parquet(tmp, index=False, compression="snappy")
             tmp.replace(filepath)
             cov = pd.DataFrame(coverage, columns=["date", "permno_expected", "permno_with_mid", "n_crsp_fallback"])
             cov.to_csv(out_dir / f"{month_str}_coverage.csv", index=False)
-            log.info("%s : %d PERMNO, %d jours, %s lignes, couverture min %.1f%%, %.0fs",
+            log.info("%s: %d PERMNO, %d days, %s rows, min coverage %.1f%%, %.0fs",
                      month_str, universe["permno"].nunique(), len(monthly), f"{len(out):,}",
                      100 * (cov["permno_with_mid"] / cov["permno_expected"]).min(), time.time() - t0)
         except Exception as e:
             failed[month_str] = str(e)[:200]
-            log.error("mois %s : %s", month_str, e)
+            log.error("month %s: %s", month_str, e)
     if failed:
-        ff = out_dir / f"failed_{start}_{end}.csv"     # un fichier par plage : pas de collision en parallèle
+        ff = out_dir / f"failed_{start}_{end}.csv"     # one file per range: no collision in parallel runs
         pd.Series(failed, name="error").to_csv(ff, index_label="period")
-        log.warning("%d échecs -> %s", len(failed), ff)
+        log.warning("%d failures -> %s", len(failed), ff)
     return failed
 
 
 def overnight(out_dir):
-    """Rendements overnight sur tout le panel de out_dir (logique dans saf.returns) :
-    passe 1 = ouverture/clôture par (PERMNO, jour) de tous les mois, passe 2 = écriture de
-    out_dir/with_overnight/YYYY-MM.parquet. Jours avec facteur de prix CRSP -> NaN."""
+    """Overnight returns over the whole panel in out_dir (logic in saf.returns):
+    pass 1 = open/close per (PERMNO, day) over every month, pass 2 = write
+    out_dir/with_overnight/YYYY-MM.parquet. Days with a CRSP price factor -> NaN."""
     files = sorted(out_dir.glob("????-??.parquet"))
     fac = load_price_factor_days(CRSP_DSF_DIR) if CRSP_DSF_DIR else None
     if fac is None or fac.empty:
-        log.warning("pas de fichiers CRSP dsf_v2 dans %s : jours de split non masqués", CRSP_DSF_DIR)
+        log.warning("no CRSP dsf_v2 files in %s: split days not masked", CRSP_DSF_DIR)
     daily = pd.concat([daily_open_close(pd.read_parquet(f, columns=["permno", "date", "grid_time", "mid"]))
                        for f in files], ignore_index=True)
     import pandas_market_calendars as mcal
@@ -408,7 +408,7 @@ def overnight(out_dir):
         tmp = final_dir / f"{f.stem}.tmp.parquet"
         m.to_parquet(tmp, index=False, compression="snappy")
         tmp.replace(final_dir / f.name)
-        log.info("%s : %s rendements overnight", f.name, f"{m[OVERNIGHT_COL].notna().sum():,}")
+        log.info("%s: %s overnight returns", f.name, f"{m[OVERNIGHT_COL].notna().sum():,}")
 
 
 def check():
@@ -416,18 +416,18 @@ def check():
               "WHERE table_schema = 'wrdsapps_link_crsp_taqm'"))
     print(conn.describe_table("wrdsapps_link_crsp_taqm", "taqmclink"))
     print(conn.describe_table("taqm_2008", "complete_nbbo_20080102"))
-    # Vue ou table ? (une vue cache les index de la table sous-jacente dans pg_indexes)
+    # View or table? (a view hides the underlying table's indexes in pg_indexes)
     print(sql("SELECT c.relname, c.relkind FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
               "WHERE n.nspname = 'taqm_2018' AND c.relname = 'complete_nbbo_20180102'"))
-    # Test décisif : plan d'exécution + durée pour UN symbole sur un jour.
+    # Decisive test: query plan + duration for ONE symbol on one day.
     q = ("SELECT time_m, best_bid, best_ask FROM taqm_2018.complete_nbbo_20180102 "
          "WHERE sym_root = 'AAPL' AND time_m >= '09:30:00' AND time_m < '16:00:00'")
     plan = sql("EXPLAIN " + q)
     print("\n".join(plan.iloc[:, 0].astype(str).tolist()))
     t0 = time.time()
     n = len(sql(q))
-    print(f"AAPL 2018-01-02 : {n:,} lignes en {time.time() - t0:.1f}s "
-          "(quelques secondes = index utilisé ; ~100 s = lecture complète de la table)")
+    print(f"AAPL 2018-01-02: {n:,} rows in {time.time() - t0:.1f}s "
+          "(a few seconds = index used; ~100 s = full table scan)")
 
 
 def main():
@@ -436,7 +436,7 @@ def main():
     a.add_argument("--segments", default=str(SEGMENTS))
     a.add_argument("--start", default="2008-01")
     a.add_argument("--end", default="2026-06")
-    a.add_argument("--out", default=None, help="défaut data/taq/wrds_<freq>")
+    a.add_argument("--out", default=None, help="default data/taq/wrds_<freq>")
     a.add_argument("--freq", default=FREQ)
     a.add_argument("--batch-size", type=int, default=BATCH_SIZE)
     a.add_argument("--wrds-user", default=os.environ.get("WRDS_USERNAME"))
@@ -446,8 +446,8 @@ def main():
     a.add_argument("--overnight-only", action="store_true")
     a.add_argument("--no-overnight", action="store_true")
     a.add_argument("--opens", action="store_true",
-                   help="ouvertures 09:30 seules -> data_wrds_opens/ (pas d'overnight)")
-    a.add_argument("--test-day", default=None, help="YYYY-MM-DD : chronomètre une séance, n'écrit rien")
+                   help="09:30 opens only -> data/taq/wrds_opens/ (no overnight)")
+    a.add_argument("--test-day", default=None, help="YYYY-MM-DD: time one session, write nothing")
     args = a.parse_args()
 
     FREQ, BATCH_SIZE, CRSP_DSF_DIR = args.freq, args.batch_size, args.crsp_dsf_dir
@@ -461,7 +461,7 @@ def main():
         return
     WRDS_USER = args.wrds_user
     if not WRDS_USER:
-        sys.exit("--wrds-user ou WRDS_USERNAME requis")
+        sys.exit("--wrds-user or WRDS_USERNAME required")
     if args.init_pgpass:
         init_pgpass(WRDS_USER)
         return
@@ -473,8 +473,8 @@ def main():
     if args.test_day:
         test_day(df, args.test_day, args.opens)
         return
-    log.info("%d segments, %d PERMNO ; %s -> %s%s", len(df), df["permno"].nunique(), args.start, args.end,
-             " (ouvertures seules)" if args.opens else "")
+    log.info("%d segments, %d PERMNO; %s -> %s%s", len(df), df["permno"].nunique(), args.start, args.end,
+             " (opens only)" if args.opens else "")
     if args.opens:
         download_opens(df, args.start, args.end, out_dir)
         return
