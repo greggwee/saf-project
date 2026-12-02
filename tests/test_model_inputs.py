@@ -8,8 +8,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from saf.model_inputs import (FEATURE_NAMES, MODEL_FEATURES, SPLIT_VARS, label_table, market_day,
-                              market_daily, pair_frame)
+from saf.model_inputs import (FEATURE_NAMES, MODEL_FEATURES, SPLIT_VARS, complete_rows, label_table,
+                              market_day, market_daily, pair_frame)
 from saf.pairs import COLUMNS, FEATURES, TARGET, pair_table
 from saf.realized import daily_block
 from tests.test_realized import synthetic_month
@@ -134,3 +134,13 @@ def test_build_model_inputs_script(tmp_path):
     lab = pd.read_parquet(f / "labels.parquet")
     assert pd.to_datetime(M["date"]).dt.strftime("%Y-%m").nunique() == 3      # origin + target months
     assert len(lab) == 3 and set(COLUMNS) >= {"permno_i", "permno_j"}
+
+
+def test_complete_rows_drops_rows_with_a_missing_feature():
+    pairs, _ = toy_pairs()
+    pairs.loc[0, "RC_m"] = np.nan
+    pairs.loc[2, "ExpRCneg_q"] = np.nan
+    pairs.loc[3, "w_vw"] = np.nan                                       # not a feature: kept
+    kept, n = complete_rows(pair_frame(pairs, toy_chars()))
+    assert n == 2 and len(kept) == len(pairs) - 2
+    assert np.isfinite(kept[list(MODEL_FEATURES)].to_numpy()).all()

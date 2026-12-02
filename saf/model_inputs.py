@@ -107,6 +107,18 @@ def pair_frame(pairs, chars=None):
     return out
 
 
+def complete_rows(df):
+    """Keep the rows of a :func:`pair_frame` table whose 25 features are all finite.
+
+    corrlib requires a complete X. Features are NaN when a pair has too few common kept days at a
+    horizon (``saf.realized.MIN_DAYS``) or no history at all (new listings): about 0.2% of the
+    2009-2026 rows. Dropping them, as rows without a target already are, removes the same rows
+    from every model. Returns (kept rows, number of rows dropped).
+    """
+    ok = np.isfinite(df[list(MODEL_FEATURES)].to_numpy(np.float64)).all(axis=1)
+    return df[ok].reset_index(drop=True), int((~ok).sum())
+
+
 def market_day(R, kept, caps=None):
     """Daily HMM inputs of one session from its returns.
 

@@ -7,6 +7,7 @@ daily/YYYY-MM.npz. Output (data/model_inputs/, gitignored), read by corrlib.from
     features/columns.json
     features/market_daily.parquet          daily rc_ew (HMM input), rc_vw, rc_disp, rv_ew
     features/labels.parquet                first / last session of every target month
+    features/dropped_rows.csv              rows dropped per month for a missing feature
 
     python data/scripts/build_model_inputs.py                       # origin months 2009-12 -> last
     python data/scripts/build_model_inputs.py --features /path/to/features --out /tmp/model_inputs
@@ -19,8 +20,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from saf.model_inputs import (FIRST_ORIGIN_MONTH, label_table, market_daily, pair_frame,
-                              write_manifest)
+from saf.model_inputs import (FIRST_ORIGIN_MONTH, complete_rows, label_table, market_daily,
+                              pair_frame, write_manifest)
 from saf.realized import DailyBlock, block_path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -57,7 +58,7 @@ def main():
     months = [str(m) for m in pd.period_range(args.start, end, freq="M")]
     t0 = time.time()
 
-    by_year, universe, caps, n_rows = {}, {}, {}, 0
+    by_year, universe, caps, n_rows, dropped = {}, {}, {}, 0, []
     for m in months:
         pairs = read_month(src, "pairs", m)
         if pairs is None:
@@ -66,7 +67,8 @@ def main():
         chars = read_month(src, "chars", m)
         if chars is None:
             log.warning("%s: no chars file, characteristic split variables are NaN", m)
-        df = pair_frame(pairs, chars)
+        df, n_drop = complete_rows(pair_frame(pairs, chars))
+        dropped.append({"month": m, "rows": len(df) + n_drop, "dropped_nan_features": n_drop})
         by_year.setdefault(m[:4], []).append(df)
         universe[m] = members(pairs)
         caps[m] = (chars.set_index("permno")["mcap"] if chars is not None
@@ -81,6 +83,10 @@ def main():
                                                                        compression="zstd")
             log.info("pairs %s written (%.0f s)", m[:4], time.time() - t0)
     write_manifest(fdir)
+    drops = pd.DataFrame(dropped)
+    drops.to_csv(fdir / "dropped_rows.csv", index=False)
+    log.info("dropped %s rows with a missing feature (%.3f%%), per month in dropped_rows.csv",
+             f"{drops['dropped_nan_features'].sum():,}", 100 * drops['dropped_nan_features'].sum() / max(drops['rows'].sum(), 1))
 
     # daily HMM input over every session of the origin and target months
     daily = []
