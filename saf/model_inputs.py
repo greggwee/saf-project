@@ -62,12 +62,14 @@ def stock_split_vars(chars):
 
     ``chars``: rows of ``chars_YYYY-MM.parquet`` (permno, mcap, beta, size_rank, ...), the month's
     S&P 500 members. Returns columns cap_rank (rank-mapped mcap, [-1, 1]) and one column per
-    :data:`Z_CHARACTERISTICS` key.
+    :data:`Z_CHARACTERISTICS` key. Missing values take the cross-sectional median, as in the FRC
+    loading matrix (:func:`saf.characteristics.loadings`): raw beta is missing for stocks without
+    enough return history, and the rank-mapped columns already map missing values to 0.
     """
     c = chars.set_index("permno")
     out = pd.DataFrame({"cap_rank": rank_map(c["mcap"])}, index=c.index)
     for name, col in Z_CHARACTERISTICS.items():
-        out[name] = c[col] if col in c else np.nan
+        out[name] = c[col].fillna(c[col].median()) if col in c else np.nan
     out.index = out.index.astype(np.int64)
     return out
 
@@ -105,6 +107,18 @@ def pair_frame(pairs, chars=None):
         for c in ["cap_rank", *Z_CHARACTERISTICS]:
             out[f"{c}_{s}"] = zs[c].to_numpy(np.float32)
     return out
+
+
+def complete_rows(df):
+    """Keep the rows of a :func:`pair_frame` table whose 25 features are all finite.
+
+    corrlib requires a complete X. Features are NaN when a pair has too few common kept days at a
+    horizon (``saf.realized.MIN_DAYS``) or no history at all (new listings): about 0.2% of the
+    2009-2026 rows. Dropping them, as rows without a target already are, removes the same rows
+    from every model. Returns (kept rows, number of rows dropped).
+    """
+    ok = np.isfinite(df[list(MODEL_FEATURES)].to_numpy(np.float64)).all(axis=1)
+    return df[ok].reset_index(drop=True), int((~ok).sum())
 
 
 def market_day(R, kept, caps=None):
