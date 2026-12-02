@@ -250,9 +250,32 @@ class RollingRunner:
                                        "val_R2": r.search.evaluated[c.key].r2}
                                       for r in self.results for k, c in r.family_configs.items()]),
             "notes": self._notes(),
+            "monthly_loss": pd.DataFrame(loss).rename_axis("t").reset_index(),
+            "regime_path": self.regime_path(),
             "n_test_months": int(len(loss["HAR"])),
         }
         return self.report_
+
+    def regime_path(self) -> pd.DataFrame:
+        """Daily filtered probability of the most stressed HMM state over each window's test
+        origin months, from the window's train-fitted HMM (the selected K, or the best HMM's K
+        when the selected model has no regimes). For figures; refits are cheap and identical."""
+        from ..regime.hmm import RegimeModel, fit_period, regime_name
+        rows = []
+        for r in self.results:
+            K = r.regime_summary.get("hmm_K")
+            if not K or K < 2:
+                continue
+            w = next(x for x in self.panel.windows if x.window == r.window)
+            hmm = RegimeModel(regime_name(int(K))).fit(self.panel.M, *fit_period(w))
+            first, last = (w.test[0] - 1).start_time, (w.test[1] - 1).end_time
+            pi = hmm.filter(self.panel.M, end=last)
+            pi = pi[pi.index >= first]
+            rows.append(pd.DataFrame({"window": r.window, "date": pi.index, "K": int(K),
+                                      "selected_regime": r.selected.regime != "off",
+                                      "p_top": pi.iloc[:, -1].to_numpy(),
+                                      "rc_ew": self.panel.M.loc[pi.index, "rc_ew"].to_numpy()}))
+        return pd.concat(rows, ignore_index=True) if rows else pd.DataFrame()
 
     def _notes(self) -> list[str]:
         notes = []
