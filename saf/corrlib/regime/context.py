@@ -9,7 +9,7 @@ import numpy as np
 from ..inputs.panel import Panel
 from ..inputs.windows import InnerFold, Window, block_months, inner_folds
 from .clusters import ClusterTooSmall, TimeClusters, single_state
-from .hmm import RegimeModel, fit_period, fold_period
+from .hmm import RegimeModel, fit_period, fold_period, n_states_of, regime_name
 
 log = logging.getLogger(__name__)
 
@@ -35,7 +35,7 @@ class FoldContext:
 class RegimeContext:
     """What the legs need from the regime in one window."""
 
-    regime: str                                     # requested: "off" | "hmm2"
+    regime: str                                     # requested: "off" | "hmmK"
     clusters: TimeClusters
     model: RegimeModel | None = None
     folds: list[FoldContext] = field(default_factory=list)
@@ -43,7 +43,7 @@ class RegimeContext:
     labels: object = None                           # LabelIntervals, for purged early-stopping splits
     embargo: int = 0
     train_months: np.ndarray | None = None
-    fallback: str | None = None                     # why hmm2 fell back to off in this window
+    fallback: str | None = None                     # why hmmK fell back to fewer states in this window
 
     @property
     def n_states(self) -> int:
@@ -51,15 +51,17 @@ class RegimeContext:
 
     @property
     def effective(self) -> str:
-        return "off" if self.n_states == 1 else "hmm2"
+        """The regime actually used after any fallback ("off" or "hmmK")."""
+        return regime_name(self.n_states)
 
 
 def regime_context(panel: Panel, window: Window, regime: str = "hmm2", with_folds: bool = True,
                    cache: dict | None = None) -> RegimeContext:
     """Fit the window HMM on its train days, label months, build clusters, refit the HMM per inner fold.
 
-    If either state has fewer than 12 train months the window falls back to
-    `regime="off"`; `ctx.fallback` says why. `cache` (a dict) reuses HMM fits.
+    `regime="hmmK"`: if a state has fewer than 12 train months, the window falls back to K − 1
+    states (refitted), down to `regime="off"`; `ctx.fallback` says why. `cache` (a dict) reuses
+    HMM fits.
     """
     cache = {} if cache is None else cache
     tr = block_months(window, "train", panel.label_intervals)
@@ -75,25 +77,31 @@ def regime_context(panel: Panel, window: Window, regime: str = "hmm2", with_fold
     if regime == "off":
         return off()
 
-    def fitted(tag, start, end):
-        k = (window.window, regime, tag)
+    def fitted(name, tag, start, end):
+        k = (window.window, name, tag)
         if k not in cache:
-            cache[k] = RegimeModel(regime).fit(panel.M, start, end)
+            cache[k] = RegimeModel(name).fit(panel.M, start, end)
         return cache[k]
 
-    r = fitted("window", *fit_period(window))
-    table = r.month_table(panel.M, window)
-    clusters = TimeClusters(table, n_states=2)
-    try:
-        clusters.check(tr - 1)
-    except ClusterTooSmall as e:
-        log.info("window %d: hmm2 falls back to regime='off': %s", window.window, e)
-        ctx = off(f"hmm2 -> off: {e}")
-        ctx.model, ctx.table = r, table
+    reasons = []
+    for K in range(n_states_of(regime), 1, -1):
+        name = regime_name(K)
+        r = fitted(name, "window", *fit_period(window))
+        table = r.month_table(panel.M, window)
+        clusters = TimeClusters(table, n_states=K)
+        try:
+            clusters.check(tr - 1)
+        except ClusterTooSmall as e:
+            nxt = regime_name(K - 1)
+            log.info("window %d: %s falls back to %s: %s", window.window, name, nxt, e)
+            reasons.append(f"{name} -> {nxt}: {e}")
+            continue
+        ctx = RegimeContext(regime, clusters, r, table=table, fallback="; ".join(reasons) or None, **extra)
+        for f in folds:
+            rf = fitted(name, ("fold", int(f.fit[0]), int(f.fit[-1])), *fold_period(f.fit))
+            tab = rf.month_states(panel.M, np.concatenate([f.fit, f.check]) - 1)
+            ctx.folds.append(FoldContext(f, TimeClusters(tab, n_states=K)))
         return ctx
-    ctx = RegimeContext(regime, clusters, r, table=table, **extra)
-    for f in folds:
-        rf = fitted(("fold", int(f.fit[0]), int(f.fit[-1])), *fold_period(f.fit))
-        tab = rf.month_states(panel.M, np.concatenate([f.fit, f.check]) - 1)
-        ctx.folds.append(FoldContext(f, TimeClusters(tab, n_states=2)))
+    ctx = off("; ".join(reasons))
+    ctx.model, ctx.table = r, table
     return ctx

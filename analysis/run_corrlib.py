@@ -25,7 +25,7 @@ if str(ROOT) not in sys.path:
 import pandas as pd  # noqa: E402
 
 from saf.corrlib import from_corrforecast, validate_inputs, write_corrforecast_predictions  # noqa: E402
-from saf.corrlib.search import RollingRunner, SearchSpace, params  # noqa: E402
+from saf.corrlib.search import RollingRunner, SearchSpace, fast_space, params  # noqa: E402
 
 INPUTS = ROOT / "data" / "model_inputs"
 OUT = ROOT / "results" / "corrlib_15min"
@@ -33,22 +33,19 @@ log = logging.getLogger("run_corrlib")
 
 
 def search_space(name):
-    """``default``: the spec's grid (hours per window on the full panel). ``fast``: one GBT, small
-    trees and penalty grids, shared penalties only (minutes per window). ``smoke``: tiny, for tests."""
+    """``default``: grid search over the spec's full grid with every on/off permutation (hours per
+    window on the full panel). ``fast``: random search over the same ranges, a few draws per stage
+    and a one-at-a-time ablation (tens of minutes per window). ``smoke``: tiny, for tests."""
     if name == "default":
         return SearchSpace()
     if name == "fast":
-        return SearchSpace(regime=("off", "hmm2"),
-                           leg1=[("gbt", params(dict(learning_rate=0.1, num_leaves=31, min_child_samples=2000)))],
-                           max_leaves=(1, 4), min_leaf_pairs=(5000,), lam_var=(0.0, 1.0), lam=(0.0, 1e-3),
-                           rho=(0.5,), link=("tanh",), per_leaf=(False,), max_configs_per_stage=20,
-                           max_train_pairs=20_000)
+        return fast_space(max_train_pairs=20_000)
     if name == "smoke":
-        return SearchSpace(regime=("off", "hmm2"),
+        return SearchSpace(regime=("off", "hmm2", "hmm3"),
                            leg1=[("gbt", params(dict(learning_rate=0.1, num_leaves=7, min_child_samples=20)))],
                            max_leaves=(1, 2), min_leaf_pairs=(3,), lam_var=(0.0,), lam=(0.0,), rho=(0.5,),
-                           link=("tanh",), per_leaf=(False,), max_configs_per_stage=6, max_train_pairs=None,
-                           min_pairs_per_pool=3)
+                           link=("tanh",), per_leaf=(False,), psd=(False, True), max_configs_per_stage=6,
+                           max_train_pairs=None, min_pairs_per_pool=3, lasso_benchmark=False)
     raise ValueError(f"unknown search space {name!r}")
 
 

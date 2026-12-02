@@ -1,7 +1,8 @@
-"""Two-state HMM on the daily average pair correlation, fitted on the train window (SPEC "HMM usage").
+"""K-state HMM on the daily average pair correlation, fitted on the train window (SPEC "HMM usage").
 
-ρ̄_d (`rc_ew`, raw values) | s_d = s ~ N(μ_s, σ_s²), μ_0 < μ_1 (0 = calm, 1 = stress),
-with a 2×2 transition matrix P: six parameters. hmmlearn only estimates them
+ρ̄_d (`rc_ew`, raw values) | s_d = s ~ N(μ_s, σ_s²), μ_0 < … < μ_{K−1} (0 = calmest, K − 1 =
+most stressed), with a K×K transition matrix P. K is a hyperparameter (`regime="hmmK"`), chosen
+on validation like every other one; `regime="off"` is K = 1. hmmlearn only estimates the parameters
 (one fit, `random_state=0`). Every probability the pipeline uses comes from
 `forward_filter` (hand-written, causal); forward-backward and Viterbi are never
 called. Month t's state is ŝ_t = argmax_s π_{d(t)}(s), read on d(t), the last
@@ -10,6 +11,7 @@ trading day of origin month t.
 from __future__ import annotations
 
 import logging
+import re
 import warnings
 
 import numpy as np
@@ -23,8 +25,23 @@ from ..names import SORT_COL
 log = logging.getLogger(__name__)
 logging.getLogger("hmmlearn").setLevel(logging.ERROR)
 
-REGIMES = ("off", "hmm2")
+REGIMES = ("off", "hmm2", "hmm3", "hmm4")
 INPUT = SORT_COL                     # rc_ew = ρ̄_d
+
+
+def n_states_of(regime: str) -> int:
+    """K of a regime name: "off" -> 1, "hmmK" -> K (K >= 2)."""
+    if regime == "off":
+        return 1
+    m = re.fullmatch(r"hmm(\d+)", str(regime))
+    if not m or int(m.group(1)) < 2:
+        raise ValueError(f"regime must be 'off' or 'hmmK' with K >= 2, got {regime!r}")
+    return int(m.group(1))
+
+
+def regime_name(k: int) -> str:
+    """Inverse of `n_states_of`."""
+    return "off" if k <= 1 else f"hmm{k}"
 
 
 # ------------------------------------------------------------------ filter
@@ -71,7 +88,7 @@ def fold_period(fit_months: np.ndarray) -> tuple[pd.Timestamp, pd.Timestamp]:
 
 
 def month_states(pi_daily: pd.DataFrame, origins: np.ndarray) -> pd.DataFrame:
-    """p_stress = π_{d(t)}(1) and state ŝ_t = argmax π_{d(t)} per origin-month ordinal.
+    """p_stress = π_{d(t)}(K − 1) (the most stressed state) and ŝ_t = argmax π_{d(t)} per origin month.
 
     d(t) is the last trading day of month t in `pi_daily`; no later day is read.
     Ties (p_stress = 0.5) go to calm.
@@ -82,24 +99,23 @@ def month_states(pi_daily: pd.DataFrame, origins: np.ndarray) -> pd.DataFrame:
     if (pos < 0).any():
         raise ValueError("the filter does not cover every origin month")
     pi = pi_daily.to_numpy()[pos]
-    p_stress = pi[:, 1] if pi.shape[1] > 1 else np.zeros(len(pos))
+    p_stress = pi[:, -1] if pi.shape[1] > 1 else np.zeros(len(pos))
     return pd.DataFrame({"p_stress": p_stress, "state": np.argmax(pi, axis=1)},
                         index=pd.Index(origins, name="origin"))
 
 
 # ------------------------------------------------------------------ model
 class RegimeModel:
-    """`regime="hmm2"`: two-state GaussianHMM (diagonal covariance) on raw daily ρ̄, fitted once
-    with `random_state=0`, states relabelled so μ_0 < μ_1. `regime="off"`: no HMM, one state."""
+    """`regime="hmmK"`: K-state GaussianHMM (diagonal covariance) on raw daily ρ̄, fitted once
+    with `random_state=0`, states relabelled so μ_0 < … < μ_{K−1}. `regime="off"`: no HMM, one state."""
 
     def __init__(self, regime: str = "hmm2", n_iter: int = 200, tol: float = 1e-4, random_state: int = 0):
-        if regime not in REGIMES:
-            raise ValueError(f"regime must be one of {REGIMES}")
+        self.K = n_states_of(regime)
         self.regime, self.n_iter, self.tol, self.random_state = regime, n_iter, tol, random_state
 
     @property
     def n_states(self) -> int:
-        return 2 if self.regime == "hmm2" else 1
+        return self.K
 
     def fit(self, M: pd.DataFrame, start=None, end=None) -> "RegimeModel":
         """Fit on ρ̄ of the days in [start, end] (inclusive). Later days are never read."""
@@ -112,7 +128,7 @@ class RegimeModel:
             return self
         rho = M.loc[(M.index >= start) & (M.index <= end), INPUT].to_numpy(np.float64)
         rho = rho[np.isfinite(rho)][:, None]
-        hmm = GaussianHMM(n_components=2, covariance_type="diag", n_iter=self.n_iter, tol=self.tol,
+        hmm = GaussianHMM(n_components=self.K, covariance_type="diag", n_iter=self.n_iter, tol=self.tol,
                           random_state=self.random_state)
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
@@ -124,15 +140,19 @@ class RegimeModel:
         self.means_ = hmm.means_[order, 0]
         self.sds_ = np.sqrt(hmm.covars_[order, 0, 0])
         self.n_obs_ = len(rho)
-        self.bic_ = -2 * self.loglik_ + 7 * np.log(len(rho))      # 2 means, 2 variances, 2 stays, 1 start
+        K = self.K
+        n_par = 2 * K + K * (K - 1) + (K - 1)                        # means, variances, P rows, start
+        self.bic_ = -2 * self.loglik_ + n_par * np.log(len(rho))      # score() is the total log-likelihood
         return self
 
     # -------------------------------------------------------------- outputs
     @property
     def params_(self) -> dict:
-        """The six parameters: μ_0, μ_1, σ_0, σ_1, p_00, p_11."""
-        return {"mu_0": self.means_[0], "mu_1": self.means_[-1], "sigma_0": self.sds_[0],
-                "sigma_1": self.sds_[-1], "p_00": self.transmat_[0, 0], "p_11": self.transmat_[-1, -1]}
+        """μ_s, σ_s and the stay probabilities p_ss of every state s (K = 2: the six parameters)."""
+        out = {}
+        for s in range(self.K):
+            out.update({f"mu_{s}": self.means_[s], f"sigma_{s}": self.sds_[s], f"p_{s}{s}": self.transmat_[s, s]})
+        return out
 
     @property
     def durations_(self) -> np.ndarray:
@@ -155,7 +175,7 @@ class RegimeModel:
         covars = (self.sds_ ** 2)[:, None, None]
         pi = forward_filter(Mw[INPUT].to_numpy(np.float64), self.startprob_, self.transmat_,
                             self.means_[:, None], covars)
-        return pd.DataFrame(pi, index=Mw.index, columns=["pi_0", "pi_1"])
+        return pd.DataFrame(pi, index=Mw.index, columns=[f"pi_{s}" for s in range(self.K)])
 
     def month_states(self, M: pd.DataFrame, origins: np.ndarray) -> pd.DataFrame:
         """p_stress and ŝ_t for origin-month ordinals, filtering only up to the last of them."""

@@ -112,7 +112,7 @@ def test_leaf_sizes_are_row_counts_in_state(win):
     np.testing.assert_allclose(m.std_.mean_, p.X[tr].mean().to_numpy())    # train-row moments only (rule 1)
     np.testing.assert_allclose(m.std_.sd_, p.X[tr].std(ddof=0).to_numpy())
     state = ctx.clusters.state.reindex(origin_ordinals(p.X[tr].index)).to_numpy()
-    leaves = m.partition_.leaves(build_split_vars(p.Z[tr], m.split_names_), state)
+    leaves = m.partition_.leaves(m.split_matrix(p.X[tr], p.Z[tr]), state)
     for s in range(2):
         np.testing.assert_array_equal(m.leaf_sizes_[s], np.bincount(leaves[state == s], minlength=m.theta_[s].shape[0]))
         assert m.leaf_sizes_[s].sum() == (state == s).sum()          # D_s = exactly the cluster's rows
@@ -153,7 +153,7 @@ def test_model_tree_respects_min_leaf_sizes(win):
     p, _, w, ctx, tr, va = win
     m = LocalLinearTree(max_leaves=8, min_leaf_pairs=60, lam=1e-3).fit(p.X[tr], p.y[tr], p.Z[tr], ctx)
     state = ctx.clusters.state.reindex(origin_ordinals(p.X[tr].index)).to_numpy()
-    S = build_split_vars(p.Z[tr], m.split_names_)
+    S = m.split_matrix(p.X[tr], p.Z[tr])
     pairs, months = pair_codes(p.X[tr].index), origin_ordinals(p.X[tr].index)
     for s, tree in enumerate(m.partition_.trees):
         lv = tree.apply(S[state == s])
@@ -175,7 +175,7 @@ def test_per_leaf_tuning(win):
     shared = LocalLinearTree(**kw)
     origin = origin_ordinals(p.X[tr].index)
     F = tuned.std_.design(p.X[tr].to_numpy())
-    S = build_split_vars(p.Z[tr], tuned.split_names_)
+    S = tuned.split_matrix(p.X[tr], p.Z[tr])
     for s in range(2):
         fw = [fc.weights(origin, origin + 1, s) for fc in ctx.folds]
         leaf = tuned.partition_.trees[s].apply(S)
@@ -204,7 +204,7 @@ def test_prediction_uses_assigned_state_and_no_y(win):
     pred = m.predict(p.X[va], p.Z[va], ctx)
     state = ctx.clusters.state.reindex(origin_ordinals(p.X[va].index)).to_numpy()
     F = m.std_.design(p.X[va].to_numpy())
-    S = build_split_vars(p.Z[va], m.split_names_)
+    S = m.split_matrix(p.X[va], p.Z[va])
     manual = np.empty(len(F))
     for s in range(2):
         on = state == s
@@ -242,7 +242,7 @@ def test_scale_subsampling_and_chunks(win):
     p, _, w, ctx, tr, va = win
     m = LocalLinearTree(max_leaves=4, min_leaf_pairs=20, lam=1e-3, max_train_pairs=60, min_pairs_per_pool=25)
     m.fit(p.X[tr], p.y[tr], p.Z[tr], ctx)
-    S = build_split_vars(p.Z[tr], m.split_names_)
+    S = m.split_matrix(p.X[tr], p.Z[tr])
     pairs = pair_codes(p.X[tr].index)
     for s, tree in enumerate(m.partition_.trees):
         leaf = tree.apply(S)

@@ -164,10 +164,97 @@ first v3 design (S up to 4, three inputs, restarts, month mix); it was reworked 
     LASSO forecasts can be joined through `evaluate(external=...)`.
 34. **Sub-periods** default to corrforecast's BLT list plus 2021–2026.
 
+## v3.1 changes (Dec 2, 2026)
+
+Requested on the draft report: K states tuned on validation, a ranges review with random search
+for the fast run, a model tree on the feature space, the PSD constraint inside training, and
+self-explanatory result tables. Items 13, 15, 16, 17 and 31 above are superseded where they
+conflict.
+
+35. **K is a hyperparameter.** `regime ∈ {off, hmm2, hmm3, hmm4}` (K = 1, 2, 3, 4) is chosen on
+    validation in stage 1, like every other value; states are ordered by mean (0 = calmest,
+    K − 1 = most stressed) and `p_stress` is the probability of state K − 1. The selection rule
+    counts each state beyond two as one more component, so a larger K must beat a smaller one by
+    more than one standard error. BIC counts 2K + K(K − 1) + (K − 1) parameters (reported only).
+36. **Fallback one state at a time.** If a state of `hmmK` has fewer than 12 train months, the
+    window refits with K − 1 states (down to `off`); the search table marks such configurations
+    "ok (hmmK fell back to hmmJ)", and the regime summary lists the chain ("hmm4 -> hmm3: …").
+    Inner folds use the effective K. Regime input stays ρ̄ = `rc_ew` only; other inputs
+    (dispersion, realised volatility) remain further work.
+37. **Model tree on the feature space.** Leg 2's tree splits on the 25 raw features x (thresholds
+    in feature units, 32 quantile edges each), not on the pair characteristics: the local models
+    differ where the correlation dynamics differ (e.g. low vs high recent correlation), and the
+    leaf of a pair can change from month to month. `split_on="characteristics"` keeps the v3
+    behaviour (not searched). Leg 1 still uses (x, z). Because feature splits are time-varying,
+    a leaf also needs `min_leaf_pairs × 12` rows, besides `min_leaf_pairs` distinct pairs and 12
+    distinct months. The planted synthetic split is now FRC_m ≥ 0.3. The leaf-equality size test
+    uses 120 seeds (size 7.5%): a forced feature split can isolate a small leaf, and 40 seeds
+    was too noisy for the 10% bound.
+38. **PSD constraint in training (augmented Lagrangian).** `psd=True` adds the constraint
+    Ŷ_t(θ) ⪰ εI on every training month of the state to the Leg 2 objective, next to the
+    variance and elastic-net penalties: L_μ(θ, Λ) = loss + P(λ; θ) +
+    (1/S) Σ_t (‖Π₊(Λ_t − μ(Ŷ_t − εI))‖²_F − ‖Λ_t‖²_F)/(2μ), with multipliers Λ_t ⪰ 0 updated as
+    Λ_t ← Π₊(Λ_t − μ(Ŷ_t − εI)) (`penalty/psd.py`). With the identity link the problem is convex
+    (Ŷ_t is affine in θ and dist² to the PSD cone is convex). Details:
+    - The unconstrained fit is computed first; if it is already PSD it is returned unchanged
+      (complementary slackness), so `psd=True` costs one eigen-decomposition per month then.
+    - Matrices use at most 150 stocks per month (seeded subset): constraining principal
+      submatrices is a relaxation, and it keeps each eigen-decomposition ≈ 150³. Missing pairs
+      get the month's mean prediction, held fixed in the derivatives.
+    - Curvature: generalised Gauss–Newton along the positive eigenvectors of Λ − μ(Ŷ − εI)
+      (at most 20 per month). Outer loop: up to 10 rounds, μ × 10 when the violation did not
+      shrink by 4×, tolerance 1e-4 on max_t(ε − λ_min); inner rounds take ≤ 25 Gauss–Newton steps
+      from the previous θ. The L1 subproblem under the PSD term is solved by Jacobi-preconditioned
+      FISTA to 1e-8 (exact 1e-13 without it); steps are accepted only if the true objective falls.
+    - PSD fits never warm-start across windows (`convex` is False with `psd=True`), and per-leaf
+      penalty tuning and tree pruning ignore the constraint (they score unconstrained fits).
+    - The constraint holds on the training months only. Forecasts are still clipped and projected
+      to the nearest correlation matrix (Higham) on validation and test, as before.
+    - `psd` is a component: off in every grid, ablated like the others.
+39. **Hyperparameter ranges (reviewed on the first full run, `fast`, 23 windows).** Findings and
+    changes:
+    - λ (elastic net): only 0, 1e-3 and 1e-2 were ever selected; with standardised features and
+      the per-row loss, λ ≥ 0.1 zeroes every slope (the lasso threshold exceeds every |∂loss/∂θ|),
+      so 1, 10 and 100 were null values in disguise. New range 1e-5 … 1e-1 (grid: decades).
+    - λ_var: never kept (0/23 windows, Clark–West p = 0.95), but it only acts with a tree, which
+      was kept in 2/23 windows under the old characteristics split. Values below ~1e-2 are
+      numerically null (penalty curvature 2λ_var/L against data curvature ≈ 1 per standardised
+      feature), so 1e-3 is dropped; range 1e-2 … 1e2.
+    - HMM: two states were kept in 3/23 windows and cost 2.4 pp of validation R² on average, which
+      motivates tuning K rather than dropping the HMM.
+    - Leg 1 (kept 39%) and the net (35%) are the components that matter; the GBT grid widens to
+      63 leaves and 5,000 min child rows (1M training rows per window make 500 tiny), RF min leaf
+      to 1,000. Per-leaf tuning was never searched in `fast`; it is now.
+    - Stage-1 mid-range penalty: λ = 1e-3 (was 1e-2, at the edge of what was ever useful).
+    The relevance of every value is now reported each run (`hyperparameters.csv`, item 41).
+40. **Two search modes over one space.** `default` = grid (`mode="grid"`): every grid point of
+    each stage (no random subsampling, `max_configs_per_stage=None`) and every on/off
+    permutation of the components (the spec's full ablation). `fast` = random search
+    (`mode="random"`, `fast_space()`): per window, 6 Leg 1 draws (kind, learning rate
+    log-uniform 0.02–0.2, leaves 7–127, min child rows 200–20,000; or RF min leaf 20–5,000,
+    feature fraction 0.2–0.8), 5 tree draws (leaves from {2, 4, 8, 16}, min pairs log-uniform
+    500–10,000) plus the one-leaf tree, and 12 penalty draws (λ log-uniform 1e-5–1e-1 and λ_var
+    1e-2–1e2, each null with probability 0.2, ρ uniform, link, PSD) plus the all-null penalty;
+    then a one-at-a-time ablation (the best Leg 2, the best Leg 1, both averaged, each with and
+    without the HMM, each with every component switched off in turn). Draws are seeded by
+    (seed, window, stage), so a window's search never depends on another window. A BLT-style
+    pooled lasso (no regime, one leaf, identity, ρ = 1) is evaluated over the λ grid in both modes.
+41. **Reports for the tables.** Besides the selected model, each window forecasts the test block
+    with the best validated configuration of five restricted families (`rolling.FAMILIES`):
+    BLT lasso, Leg 2 without regimes, Leg 1 without regimes, HMM + Leg 1, HMM + Leg 2; they are
+    rows of `oos.csv`, scored like the selected model (they were chosen on validation only).
+    `oos.csv` adds one-sided normal p-values for BLT's cross-stock DM. `hyperparameters.csv`
+    gives, per hyperparameter value, the windows where it was evaluated, the mean best
+    validation R² with that value, its gap to the window's best and the share of windows that
+    selected it (scale parameters binned by half-decade). Every LaTeX table written by
+    `analysis/make_tables.py` ends with notes that define each column and row
+    (`saf/report.py`), so it reads without the text.
+
 ## Further work
 
-- The spec's regime further work: forecasted month mix, soft memberships, more states or
+- The spec's regime further work: forecasted month mix, soft memberships, other or several
   inputs, expanding-window fit, hysteresis.
+- The PSD constraint on the full month matrices (all stocks) instead of 150-stock submatrices.
 - Data-snooping-robust comparison across the search (SPA, Model Confidence Set).
 - A tuned weight for combining the two legs.
 - The fixed-b t for coefficient tests (see 27).

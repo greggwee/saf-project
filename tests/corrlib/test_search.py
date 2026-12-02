@@ -19,7 +19,8 @@ def small_space(**kw) -> SearchSpace:
                 leg1=[("gbt", params(dict(learning_rate=0.1, num_leaves=15, min_child_samples=200)))],
                 max_leaves=(1, 4), min_leaf_pairs=(20,), lam_var=(0.0, 1.0), lam=(0.0, 1e-3), rho=(0.5,),
                 link=("tanh", "identity"), per_leaf=(True, False), leg_lam_grid=(0.0, 1e-3, 1e-1),
-                leg_rho_grid=(0.0, 1.0), max_train_pairs=None, per_leaf_budget_frac=0.5)
+                leg_rho_grid=(0.0, 1.0), max_train_pairs=None, per_leaf_budget_frac=0.5, psd=(False,),
+                lasso_benchmark=False)
     base.update(kw)
     return SearchSpace(**base)
 
@@ -46,7 +47,9 @@ def test_ablation_table_has_every_component(planted):
         assert set(ab.loc[ab["window"] == w, "component"]) == set(COMPONENTS)
     pooled = ab[ab["window"] == "pooled"].set_index("component")
     assert pooled.loc["hmm", "kept (share of windows when pooled)"] == 1.0
-    assert pooled.loc["tree", "kept (share of windows when pooled)"] == 1.0
+    # the planted split is on a feature: either Leg 2's model tree or Leg 1's GBT can carry it
+    assert all(r.selected.on()["tree"] or r.selected.on()["leg1"] for r in fc.runner.results)
+    assert pooled.loc["tree", "kept (share of windows when pooled)"] >= 0.5
     assert pooled.loc["hmm", "cw_p_value"] < 0.05 and pooled.loc["tree", "cw_p_value"] < 0.05
 
 
@@ -67,8 +70,8 @@ def test_regime_fallback_is_reported(small):
     p2 = type(p)(X=p.X, y=p.y, Z=p.Z, M=M2, windows=p.windows, labels=p.labels, caps=p.caps, config=p.config)
     fc = CorrelationForecaster(p2, small_space(leg1=[], max_leaves=(1,), per_leaf=(False,)), windows=[0]).fit()
     rep = fc.evaluate()
-    assert rep["regimes"]["hmm2_fallback"].iloc[0].startswith("hmm2 -> off")
-    assert any("fell back to 'off'" in n for n in rep["notes"])
+    assert rep["regimes"]["regime_fallback"].iloc[0].startswith("hmm2 -> off")
+    assert any("fell back to fewer states" in n for n in rep["notes"])
     assert fc.runner.results[0].selected.regime == "off"
 
 
@@ -84,6 +87,9 @@ def test_every_grid_has_off_settings_and_all_permutations(planted):
     tab = fc.runner.results[0].search.table
     final = tab[tab["stage"] == "final"]
     for comp in COMPONENTS:
+        if comp == "psd":                     # small_space() leaves the PSD constraint out (speed)
+            assert not final["on_psd"].any()
+            continue
         assert final[f"on_{comp}"].any() and (~final[f"on_{comp}"]).any(), comp
     assert not (~final["on_leg1"] & ~final["on_leg2"]).any()          # at least one leg is always on
     with pytest.raises(ValueError):
@@ -222,3 +228,65 @@ def test_smoke_on_corrforecast_run():
     fc = CorrelationForecaster(panel, small_space(min_leaf_pairs=(50,)), windows=[panel.usable_windows()[0].window])
     fc.fit()
     assert np.isfinite(fc.predict()).all()
+
+
+# ------------------------------------------------------------------ K, PSD, random search, relevance
+def test_k_is_tuned_and_psd_searched(small):
+    p, _ = small
+    sp = small_space(regime=("off", "hmm2", "hmm3"), leg1=[], max_leaves=(1,), lam=(0.0,), per_leaf=(False,),
+                     link=("identity",), psd=(False, True), lasso_benchmark=True)
+    gs = GridSearch(p, p.windows[0], sp)
+    res = gs.run()
+    stage1 = {e.config.regime for e in gs.evaluated.values() if e.stage == "1-hmm"}
+    assert stage1 == {"off", "hmm2", "hmm3"}
+    assert {e.config.psd for e in gs.evaluated.values() if e.stage == "2.2-penalty"} == {False, True}
+    lasso = [e.config for e in gs.evaluated.values() if e.stage == "bench-lasso"]
+    assert lasso and all(c.rho == 1.0 and c.link == "identity" and c.regime == "off" for c in lasso)
+    assert "psd" in set(res.ablation["component"])
+    assert {"K", "psd", "lam", "description"} <= set(res.table.columns)
+
+
+def test_random_mode_draws_within_ranges_and_is_reproducible(small):
+    p, _ = small
+    from saf.corrlib.search import fast_space
+    sp = fast_space(regime=("off", "hmm2"), max_leaves=(1, 2, 4), min_leaf_pairs_range=(10, 40),
+                    n_random={"leg1": 2, "tree": 2, "penalty": 4}, psd=(False,), max_train_pairs=None,
+                    gbt_ranges={"learning_rate": (0.05, 0.2), "num_leaves": (7, 15), "min_child_samples": (50, 200)},
+                    leg1_kinds=("gbt",), per_leaf=(False,))
+    a = GridSearch(p, p.windows[0], sp)
+    ra = a.run()
+    b = GridSearch(p, p.windows[0], sp)
+    rb = b.run()
+    assert ra.selected == rb.selected and list(a.evaluated) == list(b.evaluated)
+    for e in a.evaluated.values():
+        c = e.config
+        if e.stage == "2.2-penalty" and c.lam > 0:
+            assert sp.lam_range[0] <= c.lam <= sp.lam_range[1] and 0.0 <= c.rho <= 1.0
+        if e.stage == "2.2-tree" and c.max_leaves > 1:
+            assert 10 <= c.min_leaf_pairs <= 40
+        if c.leg1 == "gbt":
+            prm = dict(c.leg1_params)
+            assert 0.05 <= prm["learning_rate"] <= 0.2 and 7 <= prm["num_leaves"] <= 15
+    assert any(e.stage == "final" for e in a.evaluated.values())          # one-at-a-time ablation ran
+    assert sp.ablation == "one_off"
+
+
+def test_hyperparameter_relevance_and_families(planted):
+    p, fc, rep = planted
+    hp = rep["hyperparameters"]
+    assert {"hyperparameter", "value", "n_windows", "mean_best_val_R2", "mean_gap_to_best",
+            "share_selected"} <= set(hp.columns)
+    assert {"K", "max_leaves", "lam"} <= set(hp["hyperparameter"])
+    assert (hp["mean_gap_to_best"] >= -1e-12).all()
+    for h, d in hp.groupby("hyperparameter"):
+        assert d["share_selected"].sum() <= 1.0 + 1e-12
+    oos = rep["oos"]
+    assert {"corrlib", "leg2_no_regime", "hmm_leg2"} <= set(oos["model"])
+    assert {"BLT_DM_EW_p"} <= set(oos.columns)
+
+
+def test_complexity_counts_extra_states():
+    assert Config(regime="hmm3").complexity == Config(regime="hmm2").complexity + 1
+    assert Config(regime="off").complexity == Config(regime="hmm2").complexity - 1
+    with pytest.raises(ValueError):
+        Config(regime="hmm1")
