@@ -14,6 +14,7 @@ folders, so run them from the repo root without path arguments (after `pip insta
 | `fred/` | `gnp_deflator.csv` (GNPDEF, quarterly) for `oscore` | `scripts/pull_wrds.py` | no |
 | `taq/` | `wrds_15min/`: TAQ NBBO midquotes on the 15-min grid, one parquet per month, same schema 2008-2026 (2008-2017 converted from the teammate's grid, `map_source = "teammate"`; reports `CONVERT_REPORT.md`, `CONVERT_REPORT_CHECKS.md`); `wrds_opens/`: 09:30 opens only, 2008-2017; `databento_mid15m/`: Databento alternative, one parquet per PERMNO | `scripts/data_getter.py` (`modal_app.py` on Modal), `scripts/convert_teammate.py` + `scripts/check_teammate_conversion.py`, `scripts/fetch_sp500_pit_15m.py` | no |
 | `features/` | `daily/YYYY-MM.npz` (daily returns + kept mask, internal), `chars_YYYY-MM.parquet` (stock-month characteristics), `pairs_YYYY-MM.parquet` (pair-month features, target, weights), `folds.csv`, `build_log.csv`, `BUILD_REPORT.md` | `scripts/build_features.py`, `scripts/check_features.py` | no |
+| `model_inputs/` | `features/pairs/year=Y/part.parquet` (pair rows under corrlib's names + split variables), `features/columns.json`, `features/market_daily.parquet` (daily HMM input), `features/labels.parquet` | `scripts/build_model_inputs.py` | no |
 | `meta/` | `manifest.csv` (exact SQL, rows, time per file), `_schemas.txt`, `README.md` (pull summary), `CHECKS.md` + `checks_monthly.csv` | `scripts/pull_wrds.py` | no |
 
 ## Rebuild
@@ -56,4 +57,21 @@ month t with a target: the 25 raw features (RC, RCneg, FRC for d/w/m; ExpRC, Exp
 ExpScRCneg for d/w/m/q), `target_RC_next` (RC_m of month t+1), `w_vw`, `mcap_i/j` (ME at tau,
 $ thousands), `hist_days_min` (kept sessions in the 500-session window, min over the pair) and
 `n_days_month`. Features are stored raw; standardise per fold with `saf.folds.standardize`.
+
+## Model inputs (corrlib)
+
+```bash
+python data/scripts/build_model_inputs.py        # features/ -> model_inputs/ (origin months 2009-12 onward)
+```
+
+Reads only `features/` (no TAQ, no WRDS), so it runs on the features shared on the team Drive. It
+renames the 25 features to corrlib's names (`RCneg_d` -> `RC_d_neg`, `ExpScRCneg_q` -> `ExpScRC_q_neg`),
+sets `month` to the origin month-end and `target` = `target_RC_next`, and adds corrlib's split
+variables: `sector_i/j`, `same_sector` (same known GICS sector), `cap_i/j` (`mcap`), `cap_rank_i/j`
+(rank-mapped `mcap`) and `beta` (raw), `size`, `bm`, `rev`, `mom` (rank-mapped, from
+`chars_YYYY-MM.parquet`) for both stocks. `market_daily.parquet` holds, per session, the mean (`rc_ew`,
+the HMM input), cap-weighted mean (`rc_vw`, previous month-end caps) and dispersion (`rc_disp`) of the
+off-diagonal daily realized correlations of the month's S&P 500 members, and the mean log daily RV
+(`rv_ew`). `labels.parquet` gives the first and last session of every target month. corrlib builds its
+48/12/6-month windows from these files (`saf.model_inputs`, `corrlib_project/SPEC.md`).
 
