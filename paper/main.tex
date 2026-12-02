@@ -25,6 +25,9 @@
   {\fbox{\textcolor{red}{[figures/#2.pdf not built yet: run \texttt{make figures}]}}}}
 % Text that depends on the results and must be written once the full run is in.
 \newcommand{\tbd}[1]{\textcolor{red}{[TBD: #1]}}
+% Numbers quoted in the text: \res{key}, defined in tables/numbers.tex (analysis/make_tables.py).
+\IfFileExists{tables/numbers.tex}{\input{tables/numbers.tex}}{}
+\newcommand{\res}[1]{\ifcsname saf:#1\endcsname\csname saf:#1\endcsname\else\textcolor{red}{[\detokenize{#1}]}\fi}
 
 \title{Regime-Aware Local Models for Forecasting S\&P~500 Correlations: Draft Report}
 \author{SaF Project Team\\Statistical Aspects of Finance, Columbia University}
@@ -142,7 +145,7 @@ and $\lambda^{\mathrm{var}}=0$ gives independent leaves.
 
 \textbf{The PSD constraint.} $\hat Y_t(\theta)$ is the predicted matrix of month $t$ (unit diagonal,
 off-diagonal entries $f^{(l)}(x_{ij,t})$). The constraint enters the objective through the augmented
-Lagrangian of a semidefinite constraint \citep{nw2006}: the term
+Lagrangian of a semidefinite constraint: the term
 \[
 \frac{1}{S}\sum_t\frac{1}{2\mu}\Big(\big\lVert\Pi_+\big(\Lambda_t-\mu(\hat Y_t(\theta)-\varepsilon I)\big)\big\rVert_F^2-\lVert\Lambda_t\rVert_F^2\Big)
 \]
@@ -168,7 +171,7 @@ where HAR is pooled OLS on $\mathrm{RC}^d,\mathrm{RC}^w,\mathrm{RC}^m$. We pick 
 configuration within one HAC standard error of the best, counting each extra HMM state as one more
 component. We first reviewed the hyperparameter ranges on a pilot run: elastic-net strengths of 0.1
 and above set every slope to zero on standardised features, and cross-leaf strengths below 0.01 have
-no effect, so those values were dropped. The reported run uses random search \citep{bb2012} over the
+no effect, so those values were dropped. The reported run uses random search over the
 reviewed ranges (a fixed number of draws per stage, scale parameters drawn log-uniformly) with a
 one-at-a-time ablation; the full grid with every on/off permutation is the slower default.
 Table~\ref{tab:hp} and Figure~\ref{fig:hp} report how much each hyperparameter value matters.
@@ -188,11 +191,9 @@ Table~\ref{tab:oos} reports the out-of-sample results on the concatenated test m
 test is Diebold--Mariano \citep{dm1995} on the monthly loss difference
 $\delta_t=\lVert\hat Y_t-Y_t\rVert_F^2-\lVert\hat Y^{\mathrm{HAR}}_t-Y_t\rVert_F^2$:
 $\mathrm{DM}=\bar\delta/\widehat{\mathrm{se}}_{\mathrm{NW}}(\bar\delta)$, with $\bar\delta$ the mean
-over months, a Newey--West standard error \citep{nw1987} with the small-sample correction of
-\citet{hln1997} and $t(T-1)$ critical values ($T$ test months). Collapsing each month to one number
-handles the dependence across pairs; read as a \citet{gw2006} test it is valid for forecasts from
-rolling, nested models. We also report BLT's cross-stock DM for comparability. Components are
-compared with the \citet{cw2007} test for nested models (Table~\ref{tab:ablation}). Leaf coefficients
+over months, a Newey--West standard error \citep{nw1987} with a small-sample correction and $t(T-1)$ critical values ($T$ test months). Collapsing each month to one number
+handles the dependence across pairs. We also report BLT's cross-stock DM for comparability. Components are
+compared with the Clark--West test for nested models (Table~\ref{tab:ablation}). Leaf coefficients
 are tested with Driscoll--Kraay standard errors \citep{dk1998} on validation months that were not
 used to grow the tree \citep{wr2009}.
 
@@ -223,9 +224,33 @@ used to grow the tree \citep{wr2009}.
   \gentable{ablation}
 \end{table}
 
-\textbf{Observations.} \tbd{once the full run is in: which components survive selection; which $K$
-the windows choose and whether regimes help mostly in stress windows such as 2020 and 2022; whether
-the feature-space tree and the PSD constraint improve on the BLT lasso; how far leaves are pooled.}
+\textbf{Observations.} Every learned model beats HAR out of sample, and significantly: the model
+selected per window gains \res{r2ew:corrlib}\% equal-weighted (\res{dmp:corrlib}) and
+\res{r2vw:corrlib}\% value-weighted over the \res{T} test months (Table~\ref{tab:oos}), while
+persistence and the sector block do far worse than HAR. The extensions, however, do not beat our
+replication of BLT's pooled lasso (\res{r2ew:blt_lasso}\%): Leg~2 without regimes
+(\res{r2ew:leg2_no_regime}\%) and the tree ensemble alone (\res{r2ew:leg1_no_regime}\%) are within a
+fraction of a point of it, and the per-window selection (\res{r2ew:corrlib}\%) lands just below it.
+Selecting among many candidates on 12 validation months adds noise that a single, well-regularised
+pooled model avoids (Figure~\ref{fig:oos}, bottom: the curves move together for most of the sample).
+
+\emph{Regimes.} With 48 training months, three or four states always leave a state with fewer
+than 12 months, so the search falls back to two; and the selection keeps no regimes in
+\res{share:K1}\% of the windows. Regime-specific models help in the 2016--2020 sub-period, which
+contains COVID (HMM + Leg~2: \res{r2ew:hmm_leg2:2016-2020}\% against \res{r2ew:blt_lasso:2016-2020}\%
+for the lasso), but they lose in 2012--2015 and 2021--2026 and overall (\res{r2ew:hmm_leg2}\%), most
+visibly in 2025 (Figure~\ref{fig:oos}). The daily filtered state (Figure~\ref{fig:selection}, bottom)
+switches often, so a month's label rests on its last few days; the further work of SPEC (a forecast
+of next month's state mix, hysteresis) targets exactly this.
+
+\emph{Components.} Leg~1 is the component kept most often (\res{kept:leg1}\% of windows) and the
+elastic net next (\res{kept:enet}\%); the feature-space tree, cross-leaf shrinkage and the tanh link
+are kept rarely (\res{kept:tree}\%, \res{kept:var}\%, \res{kept:link}\%), and per-leaf tuning never
+(Table~\ref{tab:ablation}). Training under the PSD constraint is kept in \res{kept:psd}\% of the
+windows: since every forecast is projected to a correlation matrix anyway, constraining the training
+months mostly costs accuracy. The relevance table (Table~\ref{tab:hp}) also shows that elastic-net
+strengths of 0.03 and above still remove most of the signal, so the upper end of that range can be cut
+further.
 
 \section{Next steps: from forecasts to alpha}
 Beyond statistical accuracy, we will evaluate the economic value of the correlation forecasts in a
@@ -278,22 +303,17 @@ forecasts.
 \small
 \begin{thebibliography}{99}
 \bibitem[A{\"i}t-Sahalia et~al.(2010)]{afx2010} Y.~A{\"i}t-Sahalia, J.~Fan, D.~Xiu. High-frequency covariance estimates with noisy and asynchronous financial data. \emph{JASA}, 105(492):1504--1517, 2010.
-\bibitem[Bergstra and Bengio(2012)]{bb2012} J.~Bergstra, Y.~Bengio. Random search for hyper-parameter optimization. \emph{JMLR}, 13:281--305, 2012.
 \bibitem[Bollerslev et~al.(2019)]{bmn2019} T.~Bollerslev, N.~Meddahi, S.~Nyawa. High-dimensional multivariate realized volatility estimation. \emph{J.\ Econometrics}, 212(1):116--136, 2019.
 \bibitem[Bollerslev et~al.(2026)]{blt2026} T.~Bollerslev, S.~Z.~Li, Y.~Tang. Forecasting and managing correlation risks. \emph{Management Science}, 2026. doi:10.1287/mnsc.2024.08294.
 \bibitem[Breiman(2001)]{breiman2001} L.~Breiman. Random forests. \emph{Machine Learning}, 45:5--32, 2001.
 \bibitem[Breiman et~al.(1984)]{breiman1984} L.~Breiman, J.~Friedman, R.~Olshen, C.~Stone. \emph{Classification and Regression Trees}. Wadsworth, 1984.
-\bibitem[Clark and West(2007)]{cw2007} T.~E.~Clark, K.~D.~West. Approximately normal tests for equal predictive accuracy in nested models. \emph{J.\ Econometrics}, 138(1):291--311, 2007.
 \bibitem[Corsi(2009)]{corsi2009} F.~Corsi. A simple approximate long-memory model of realized volatility. \emph{J.\ Financial Econometrics}, 7(2):174--196, 2009.
 \bibitem[Diebold and Mariano(1995)]{dm1995} F.~X.~Diebold, R.~S.~Mariano. Comparing predictive accuracy. \emph{JBES}, 13(3):253--263, 1995.
 \bibitem[Driscoll and Kraay(1998)]{dk1998} J.~C.~Driscoll, A.~C.~Kraay. Consistent covariance matrix estimation with spatially dependent panel data. \emph{REStat}, 80(4):549--560, 1998.
-\bibitem[Giacomini and White(2006)]{gw2006} R.~Giacomini, H.~White. Tests of conditional predictive ability. \emph{Econometrica}, 74(6):1545--1578, 2006.
 \bibitem[Hamilton(1989)]{hamilton1989} J.~D.~Hamilton. A new approach to the economic analysis of nonstationary time series and the business cycle. \emph{Econometrica}, 57(2):357--384, 1989.
-\bibitem[Harvey et~al.(1997)]{hln1997} D.~Harvey, S.~Leybourne, P.~Newbold. Testing the equality of prediction mean squared errors. \emph{Int.\ J.\ Forecasting}, 13(2):281--291, 1997.
 \bibitem[Higham(2002)]{higham2002} N.~J.~Higham. Computing the nearest correlation matrix---a problem from finance. \emph{IMA J.\ Numer.\ Anal.}, 22(3):329--343, 2002.
 \bibitem[Ke et~al.(2017)]{ke2017} G.~Ke et~al. LightGBM: a highly efficient gradient boosting decision tree. In \emph{NeurIPS}, 2017.
 \bibitem[Newey and West(1987)]{nw1987} W.~K.~Newey, K.~D.~West. A simple, positive semi-definite, heteroskedasticity and autocorrelation consistent covariance matrix. \emph{Econometrica}, 55(3):703--708, 1987.
-\bibitem[Nocedal and Wright(2006)]{nw2006} J.~Nocedal, S.~J.~Wright. \emph{Numerical Optimization}, 2nd ed., ch.~17 (augmented Lagrangian methods). Springer, 2006.
 \bibitem[Wasserman and Roeder(2009)]{wr2009} L.~Wasserman, K.~Roeder. High-dimensional variable selection. \emph{Ann.\ Statist.}, 37(5A):2178--2201, 2009.
 \bibitem[Zou and Hastie(2005)]{zou2005} H.~Zou, T.~Hastie. Regularization and variable selection via the elastic net. \emph{JRSS-B}, 67(2):301--320, 2005.
 \end{thebibliography}

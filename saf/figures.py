@@ -129,13 +129,21 @@ def cumulative_loss_figure(monthly: pd.DataFrame, models=("corrlib", "blt_lasso"
     t = pd.PeriodIndex(pd.to_datetime(m["t"]), freq="M") + 1               # target month
     fig, ax = plt.subplots(figsize=(7.2, 3.2))
     ax.axhline(0, color=INK2, linewidth=0.8)
+    ends = []
     for k in models:
         if k not in m:
             continue
         c = (m["HAR"] - m[k]).cumsum().to_numpy()
         ax.plot(t.to_timestamp(), c, color=SERIES.get(k, INK), label=model_label(k))
-        ax.annotate(model_label(k), (t.to_timestamp()[-1], c[-1]), xytext=(4, 0), textcoords="offset points",
-                    va="center", fontsize=7, color=INK)
+        ends.append([c[-1], model_label(k)])
+    lo, hi = ax.get_ylim()
+    gap = 0.06 * (hi - lo)                                   # keep end labels apart
+    ends.sort(key=lambda e: e[0])
+    for i in range(1, len(ends)):
+        ends[i][0] = max(ends[i][0], ends[i - 1][0] + gap)
+    for y_end, label in ends:
+        ax.annotate(label, (t.to_timestamp()[-1], y_end), xytext=(4, 0), textcoords="offset points",
+                    va="center", fontsize=7, color=INK, annotation_clip=False)
     ax.set_ylabel("Cumulative loss gain over HAR")
     ax.set_title("Cumulative squared-error gain over HAR, test months")
     ax.legend(loc="upper left")

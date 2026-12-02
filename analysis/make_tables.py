@@ -18,6 +18,7 @@ if str(ROOT) not in sys.path:
 import pandas as pd  # noqa: E402
 
 from saf.report import (ABLATION_NOTES, HYPERPARAMETER_NOTES, OOS_NOTES, SELECTION_NOTES,  # noqa: E402
+                        number_macros,
                         SUBPERIOD_NOTES, ablation_table, hyperparameter_table, latex_table, model_notes,
                         oos_table, selection_table, subperiod_table)
 
@@ -71,6 +72,9 @@ def main():
                ("mean_best_val_R2_pct", f"Best val.\\ {R2} (\\%)", "{:.2f}"), ("gap_pp", "Gap (pp)", "{:.2f}"),
                ("share_selected", "Selected", "{:.2f}")],
               HYPERPARAMETER_NOTES)
+    csv = {n: pd.read_csv(res / f"{n}.csv") if (res / f"{n}.csv").exists() else None
+           for n in ("selection", "ablation")}
+    (out / "numbers.tex").write_text(number_macros(oos, csv["selection"], csv["ablation"]))
     print(f"tables written to {out}")
 
 
