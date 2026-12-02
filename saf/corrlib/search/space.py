@@ -138,7 +138,7 @@ class Config:
             else:
                 parts.append(f"RF (min leaf {p.get('min_samples_leaf', '')}, max feat. {p.get('max_features', '')})")
         if self.leg2:
-            bits = [f"{self.max_leaves} leaf" + ("s" if self.max_leaves > 1 else "")]
+            bits = [f"{self.max_leaves} " + ("leaves" if self.max_leaves > 1 else "leaf")]
             if self.max_leaves > 1 and self.lam_var > 0:
                 bits.append(f"shrink {self.lam_var:g}")
             if self.lam > 0:
