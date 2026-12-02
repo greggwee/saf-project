@@ -2,7 +2,7 @@
 
 One folder per data source. Pulled data is **gitignored** (WRDS and Databento licences: do not share
 outside the team); only `scripts/` and `universe/` are committed. Every script defaults to these
-folders, so run them from the repo root without path arguments (after `pip install -e ".[dev]"`).
+folders, so run them from the repo root without path arguments (after `pip install -r requirements-dev.txt`).
 
 | Folder | Contents | Produced by | Committed |
 |---|---|---|---|
@@ -12,7 +12,9 @@ folders, so run them from the repo root without path arguments (after `pip insta
 | `compustat/` | `comp_*.parquet`: `funda`, `fundq`, GICS history (`co_hgic`) | `scripts/pull_wrds.py` | no |
 | `ff/` | `ff_factors_daily.parquet`, `ff_factors_monthly.parquet` | `scripts/pull_wrds.py` | no |
 | `fred/` | `gnp_deflator.csv` (GNPDEF, quarterly) for `oscore` | `scripts/pull_wrds.py` | no |
-| `taq/` | `wrds_15min/`: TAQ NBBO midquotes on the 15-min grid, one parquet per month; `databento_mid15m/`: Databento alternative, one parquet per PERMNO | `scripts/data_getter.py` (`modal_app.py` on Modal), `scripts/fetch_sp500_pit_15m.py` | no |
+| `taq/` | `wrds_15min/`: TAQ NBBO midquotes on the 15-min grid, one parquet per month, same schema 2008-2026 (2008-2017 converted from the teammate's grid, `map_source = "teammate"`; reports `CONVERT_REPORT.md`, `CONVERT_REPORT_CHECKS.md`); `wrds_opens/`: 09:30 opens only, 2008-2017; `databento_mid15m/`: Databento alternative, one parquet per PERMNO | `scripts/data_getter.py` (`modal_app.py` on Modal), `scripts/convert_teammate.py` + `scripts/check_teammate_conversion.py`, `scripts/fetch_sp500_pit_15m.py` | no |
+| `features/` | `daily/YYYY-MM.npz` (daily returns + kept mask, internal), `chars_YYYY-MM.parquet` (stock-month characteristics), `pairs_YYYY-MM.parquet` (pair-month features, target, weights), `folds.csv`, `build_log.csv`, `BUILD_REPORT.md` | `scripts/build_features.py`, `scripts/check_features.py` | no |
+| `model_inputs/` | `features/pairs/year=Y/part.parquet` (pair rows under corrlib's names + split variables), `features/columns.json`, `features/market_daily.parquet` (daily HMM input), `features/labels.parquet` | `scripts/build_model_inputs.py` | no |
 | `meta/` | `manifest.csv` (exact SQL, rows, time per file), `_schemas.txt`, `README.md` (pull summary), `CHECKS.md` + `checks_monthly.csv` | `scripts/pull_wrds.py` | no |
 
 ## Rebuild
@@ -22,7 +24,54 @@ python data/scripts/pull_wrds.py --wrds-user USER                 # CRSP, Compus
 python data/scripts/pull_wrds.py --checks-only                    # re-run the checks, no WRDS needed
 python data/scripts/data_getter.py --start 2008-01 --end 2026-06 --wrds-user USER   # TAQ 15-min grid
 modal run data/scripts/modal_app.py --start 2008-01 --end 2026-06                    # same, on Modal
+
+# 2008-2017 from the teammate's grid (2008_2017.parquet, starts 09:45): 09:30 opens, then convert
+modal run data/scripts/modal_app.py --opens --spawn --start 2008-01 --end 2017-12    # -> volume /data_wrds_opens
+modal volume get taq-15m /data_wrds_opens data/taq/ && mv data/taq/data_wrds_opens data/taq/wrds_opens
+python data/scripts/convert_teammate.py --in path/to/2008_2017.parquet              # ~10 min -> data/taq/wrds_15min/
+python data/scripts/check_teammate_conversion.py                                    # -> CONVERT_REPORT_CHECKS.md
+
+# overnight returns over the whole 2008-2026 panel -> data/taq/wrds_15min/with_overnight/ (~2 min, no WRDS)
+# split days masked with data/crsp/crsp_dsf_v2_*.parquet (from pull_wrds.py)
+# drop the excluded share-class tickers (saf.universe.EXCLUDED_TRADING_SYMBOLS) from 2018+ files pulled
+# before the rule existed; new pulls and convert_teammate.py already skip them. Then rerun --overnight-only.
+python data/scripts/apply_exclusions.py --start 2018-01 --end 2026-06
+python data/scripts/data_getter.py --overnight-only
 ```
 
 Credentials come from `WRDS_PASSWORD` or `~/.pgpass` (never a prompt); Databento from
 `DATABENTO_API_KEY` or `data/scripts/.env` (gitignored).
+
+## Feature panel (pair-month)
+
+```bash
+python data/scripts/adjust_overnight.py          # overnight over 2008-2026 + CRSP split/dividend adjustment
+                                                 # -> taq/wrds_15min/adjusted/ (~8 min)
+python data/scripts/build_features.py --start 2019-01 --end 2019-12   # pilot year (~1 min)
+python data/scripts/build_features.py            # 2008-01 -> 2026-05 (~6 min + ~6 min daily blocks once)
+python data/scripts/check_features.py            # -> features/BUILD_REPORT.md
+```
+
+`pairs_YYYY-MM.parquet` holds one row per pair i < j of the S&P 500 members at the last session of
+month t with a target: the 25 raw features (RC, RCneg, FRC for d/w/m; ExpRC, ExpRCneg, ExpScRC,
+ExpScRCneg for d/w/m/q), `target_RC_next` (RC_m of month t+1), `w_vw`, `mcap_i/j` (ME at tau,
+$ thousands), `hist_days_min` (kept sessions in the 500-session window, min over the pair) and
+`n_days_month`. Features are stored raw; standardise per fold with `saf.folds.standardize`.
+
+## Model inputs (corrlib)
+
+```bash
+python data/scripts/build_model_inputs.py        # features/ -> model_inputs/ (origin months 2009-12 onward)
+```
+
+Reads only `features/` (no TAQ, no WRDS), so it runs on the features shared on the team Drive. It
+renames the 25 features to corrlib's names (`RCneg_d` -> `RC_d_neg`, `ExpScRCneg_q` -> `ExpScRC_q_neg`),
+sets `month` to the origin month-end and `target` = `target_RC_next`, and adds corrlib's split
+variables: `sector_i/j`, `same_sector` (same known GICS sector), `cap_i/j` (`mcap`), `cap_rank_i/j`
+(rank-mapped `mcap`) and `beta` (raw), `size`, `bm`, `rev`, `mom` (rank-mapped, from
+`chars_YYYY-MM.parquet`) for both stocks. `market_daily.parquet` holds, per session, the mean (`rc_ew`,
+the HMM input), cap-weighted mean (`rc_vw`, previous month-end caps) and dispersion (`rc_disp`) of the
+off-diagonal daily realized correlations of the month's S&P 500 members, and the mean log daily RV
+(`rv_ew`). `labels.parquet` gives the first and last session of every target month. corrlib builds its
+48/12/6-month windows from these files (`saf.model_inputs`, `corrlib_project/SPEC.md`).
+

@@ -1,0 +1,174 @@
+"""Model inputs for corrlib (``corrlib_project/SPEC.md`` v3, "Inputs and notation").
+
+Turns the feature panel written by ``data/scripts/build_features.py`` into the files corrlib's
+loader (``corrlib.from_corrforecast``) reads, so the model stage runs on the team's features without
+rebuilding them:
+
+    features/pairs/year=<Y>/part.parquet  one row per (origin month t, pair i < j): month (month-end
+                                          of t), i, j (PERMNOs), the 25 features under corrlib's
+                                          names, target = RC_m of t + 1, split variables Z, caps
+    features/columns.json                 column manifest
+    features/market_daily.parquet         daily HMM input: date, rc_ew, rc_vw, rc_disp, rv_ew
+    features/labels.parquet               label interval per target month (first / last session)
+
+corrlib builds the rolling 48/12/6-month windows itself from these files (``forecasts/splits.json``
+is optional), so window logic lives in one place.
+
+Units: correlations in [-1, 1]; caps are market equity in $ thousands (``mcap``); rv_ew is the mean
+log of the annualised daily realized variance. Dates are NYSE session dates (America/New_York,
+tz-naive).
+"""
+import json
+
+import numpy as np
+import pandas as pd
+
+from saf.characteristics import rank_map
+from saf.pairs import FEATURES, TARGET
+from saf.realized import ANNUALIZATION
+
+# saf.pairs name -> corrlib name (corrlib.names / corrforecast.features.names): the negative
+# semicorrelation suffix moves to the end ("RCneg_d" -> "RC_d_neg").
+FEATURE_NAMES = {f: (f.replace("neg_", "_") + "_neg" if "neg_" in f else f) for f in FEATURES}
+
+# corrlib's order (BLT Table 2): RC, RC_neg, FRC, ExpRC, ExpRC_neg, ExpScRC, ExpScRC_neg.
+_H3, _H4 = ("d", "w", "m"), ("d", "w", "m", "q")
+MODEL_FEATURES = tuple(
+    [f"RC_{h}" for h in _H3] + [f"RC_{h}_neg" for h in _H3] + [f"FRC_{h}" for h in _H3]
+    + [f"ExpRC_{h}" for h in _H4] + [f"ExpRC_{h}_neg" for h in _H4]
+    + [f"ExpScRC_{h}" for h in _H4] + [f"ExpScRC_{h}_neg" for h in _H4])
+MODEL_TARGET = "target"
+
+# Split-variable characteristics: corrlib name -> chars_YYYY-MM.parquet column (beta raw, the others
+# rank-mapped to [-1, 1] as in the FRC loading matrix).
+Z_CHARACTERISTICS = {"beta": "beta", "size": "size_rank", "bm": "bm_rank", "rev": "rev_rank",
+                     "mom": "mom_rank"}
+SPLIT_VARS = (["same_sector", "sector_i", "sector_j", "cap_i", "cap_j", "cap_rank_i", "cap_rank_j"]
+              + [f"{c}_{s}" for c in Z_CHARACTERISTICS for s in ("i", "j")])
+WEIGHTS = ["cap_i", "cap_j"]
+MARKET_DAILY = ["rc_ew", "rc_vw", "rc_disp", "rv_ew"]
+FIRST_ORIGIN_MONTH = "2009-12"    # first target month 2010-01: 500-session burn-in from 2008-01
+
+
+def columns_manifest():
+    """The ``columns.json`` dict corrlib reads (features, target, split variables, weights)."""
+    return {"schema_version": 1, "features": list(MODEL_FEATURES), "target": MODEL_TARGET,
+            "split_vars": SPLIT_VARS, "weights": WEIGHTS, "market_daily": MARKET_DAILY,
+            "labels": "labels.parquet", "source": "saf.model_inputs from data/features/"}
+
+
+def stock_split_vars(chars):
+    """Per-stock split variables of one month, indexed by permno.
+
+    ``chars``: rows of ``chars_YYYY-MM.parquet`` (permno, mcap, beta, size_rank, ...), the month's
+    S&P 500 members. Returns columns cap_rank (rank-mapped mcap, [-1, 1]) and one column per
+    :data:`Z_CHARACTERISTICS` key.
+    """
+    c = chars.set_index("permno")
+    out = pd.DataFrame({"cap_rank": rank_map(c["mcap"])}, index=c.index)
+    for name, col in Z_CHARACTERISTICS.items():
+        out[name] = c[col] if col in c else np.nan
+    out.index = out.index.astype(np.int64)
+    return out
+
+
+def pair_frame(pairs, chars=None):
+    """corrlib rows of one origin month from a ``pairs_YYYY-MM.parquet`` table.
+
+    ``pairs``: :data:`saf.pairs.COLUMNS` rows (month = first day of t, permno_i < permno_j).
+    ``chars``: the month's ``chars_YYYY-MM.parquet`` (optional; without it the characteristic split
+    variables are NaN and cap_rank is ranked over the stocks present in ``pairs``).
+    Returns a DataFrame with month (month-end Timestamp of t), i, j, :data:`MODEL_FEATURES`,
+    target, sector_i/j, same_sector, cap_i/j, cap_rank_i/j and the characteristic pairs.
+    """
+    p = pairs.copy()
+    swap = p["permno_i"].to_numpy() > p["permno_j"].to_numpy()
+    if swap.any():                       # keep i < j with every _i/_j column swapped alongside
+        for a, b in (("permno_i", "permno_j"), ("sector_i", "sector_j"), ("mcap_i", "mcap_j")):
+            p.loc[swap, [a, b]] = p.loc[swap, [b, a]].to_numpy()
+    month = pd.to_datetime(p["month"]).dt.to_period("M").dt.to_timestamp(how="end").dt.normalize()
+    out = pd.DataFrame({"month": month.to_numpy(), "i": p["permno_i"].to_numpy(np.int64),
+                        "j": p["permno_j"].to_numpy(np.int64)})
+    for f in MODEL_FEATURES:
+        out[f] = p[{v: k for k, v in FEATURE_NAMES.items()}[f]].to_numpy(np.float32)
+    out[MODEL_TARGET] = p[TARGET].to_numpy(np.float32)
+    si, sj = p["sector_i"].to_numpy(np.int16), p["sector_j"].to_numpy(np.int16)
+    out["sector_i"], out["sector_j"] = si, sj
+    out["same_sector"] = (si == sj) & (si != 0)
+    out["cap_i"], out["cap_j"] = p["mcap_i"].to_numpy(np.float64), p["mcap_j"].to_numpy(np.float64)
+    if chars is None:
+        caps = pd.concat([p.set_index("permno_i")["mcap_i"], p.set_index("permno_j")["mcap_j"]])
+        chars = pd.DataFrame({"permno": caps.index, "mcap": caps.to_numpy()}).drop_duplicates("permno")
+    z = stock_split_vars(chars)
+    for s, col in (("i", out["i"]), ("j", out["j"])):
+        zs = z.reindex(col.to_numpy())
+        for c in ["cap_rank", *Z_CHARACTERISTICS]:
+            out[f"{c}_{s}"] = zs[c].to_numpy(np.float32)
+    return out
+
+
+def market_day(R, kept, caps=None):
+    """Daily HMM inputs of one session from its returns.
+
+    ``R`` (n, N) log returns of the day (overnight + 15-min, 0 where missing), ``kept`` (N,) bool,
+    ``caps`` (N,) previous month-end market caps (optional). The daily correlation matrix is that
+    of RCov_d = 252 R'R over the kept stocks with positive variance. Returns a dict with rc_ew (mean
+    off-diagonal correlation), rc_vw (weights cap_i cap_j), rc_disp (cross-sectional standard
+    deviation of the off-diagonal correlations), rv_ew (mean log RV_d) and n_stocks.
+    """
+    R = np.asarray(R, dtype=np.float64)
+    rv = ANNUALIZATION * (R ** 2).sum(axis=0)
+    ok = np.asarray(kept, bool) & (rv > 0)
+    res = {"rc_ew": np.nan, "rc_vw": np.nan, "rc_disp": np.nan, "rv_ew": np.nan, "n_stocks": int(ok.sum())}
+    if ok.sum() < 2:
+        return res
+    Rk = R[:, ok]
+    S = ANNUALIZATION * (Rk.T @ Rk)
+    d = np.sqrt(np.diag(S))
+    C = np.clip(S / np.outer(d, d), -1.0, 1.0)
+    iu = np.triu_indices(len(d), 1)
+    rc = C[iu]
+    res.update(rc_ew=float(rc.mean()), rc_disp=float(rc.std(ddof=0)), rv_ew=float(np.log(rv[ok]).mean()))
+    if caps is not None:
+        c = np.asarray(caps, dtype=np.float64)[ok]
+        w = (c[:, None] * c[None, :])[iu]
+        good = np.isfinite(w) & (w > 0)
+        if good.any():
+            res["rc_vw"] = float(np.average(rc[good], weights=w[good]))
+    return res
+
+
+def market_daily(block, permnos, caps=None):
+    """Rows of ``market_daily.parquet`` for the sessions of one :class:`saf.realized.DailyBlock`.
+
+    ``permnos``: the universe used every day of the month (the S&P 500 members); stocks missing
+    from the block are not kept. ``caps``: pd.Series of market caps indexed by permno (previous
+    month end), optional. Returns a DataFrame with date, :data:`MARKET_DAILY` and n_stocks.
+    """
+    permnos = np.asarray(permnos, dtype=np.int64)
+    src = np.searchsorted(block.permnos, permnos).clip(max=max(len(block.permnos) - 1, 0))
+    has = block.permnos[src] == permnos if len(block.permnos) else np.zeros(len(permnos), bool)
+    cv = None if caps is None else caps.reindex(permnos[has]).to_numpy(np.float64)
+    rows = []
+    for d, date in enumerate(block.dates):
+        R = block.R[block.ptr[d]:block.ptr[d + 1]][:, src[has]]
+        rows.append({"date": pd.Timestamp(date).normalize(),
+                     **market_day(R, block.kept[d, src[has]], cv)})
+    return pd.DataFrame(rows, columns=["date", *MARKET_DAILY, "n_stocks"])
+
+
+def label_table(dates):
+    """``labels.parquet``: one row per calendar month of ``dates`` (sessions) with target_month
+    (month-end Timestamp), label_start / label_end (first / last session) and n_days."""
+    d = pd.DatetimeIndex(pd.to_datetime(dates)).normalize().sort_values().unique()
+    g = pd.Series(d, index=d.to_period("M")).groupby(level=0).agg(["min", "max", "size"])
+    g.columns = ["label_start", "label_end", "n_days"]
+    out = g.reset_index(names="target_month")
+    out["target_month"] = out["target_month"].dt.to_timestamp(how="end").dt.normalize()
+    out["n_days"] = out["n_days"].astype(np.int16)
+    return out
+
+
+def write_manifest(features_dir):
+    """Write ``columns.json`` into ``features_dir``."""
+    (features_dir / "columns.json").write_text(json.dumps(columns_manifest(), indent=1))

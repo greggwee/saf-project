@@ -40,8 +40,10 @@ slides/               # presentation sources (see section 3)
 - **Shared logic goes in `saf/`.** If a function is (or could be) used by two scripts, notebooks or
   team members, it belongs in the package, not copied. Example: segment loading and CRSP symbol
   mapping live once in `saf/universe.py` and both ingestion scripts import them.
-- **Setup:** `pip install -e ".[dev]"` from the repo root makes `saf` importable from any script
-  or notebook; run tests with `pytest`. Modal jobs ship `saf/` in the image (`modal_app.py`).
+- **Setup:** `pip install -r requirements-dev.txt` from the repo root installs the pinned runtime
+  (`requirements.txt`: wrds 3.3.0 needs pandas 2.2.x) plus `saf` in editable mode, so it is
+  importable from any script or notebook; run tests with `pytest`. Modal jobs install
+  `requirements.txt` and ship `saf/` in the image (`modal_app.py`).
 - **Scripts are thin.** Entry points parse arguments, call `saf` functions, and write outputs.
   Use `argparse` and a `main()` guarded by `if __name__ == "__main__":`.
 - **Notebooks never hold the source of truth.** Anything worth keeping moves into `saf/` or
@@ -56,8 +58,8 @@ slides/               # presentation sources (see section 3)
   (WRDS/Databento licences); only small reference files such as
   `data/universe/sp500_pit_identifiers_segments.csv`. Document how to regenerate every dataset in
   `data/README.md`. Scripts default to these folders, so no path needs to be passed.
-- Python 3, `numpy`/`pandas`/`pyarrow`. Pin dependencies in `requirements.txt` (or
-  `pyproject.toml`) when adding one. Write new code, comments and docstrings in English.
+- Python 3, `numpy`/`pandas`/`pyarrow`. Add every new dependency to `requirements.txt` (runtime) or
+  `requirements-dev.txt` (tools), and keep `pyproject.toml` bounds in line. Write new code, comments and docstrings in English.
 - Add or update `pytest` tests in `tests/` for any `saf/` function with non-trivial logic
   (grid snapping, return computation, symbol mapping, overnight adjustment). Tests run on small
   synthetic data and must not require WRDS or Databento access.
