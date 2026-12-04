@@ -67,3 +67,5 @@ def test_features_to_corrlib_end_to_end(tmp_path):
     assert {"corrlib"} <= set(rep["oos"]["model"])
     assert (out / "oos.csv").exists() and (out / "selection.csv").exists()
     assert any((out / "predictions").rglob("*.parquet"))
+    exported = pd.read_parquet(next((out / "predictions").rglob("*.parquet")))
+    assert {"corrlib", "HAR", "persistence", "sector_block"} <= set(exported.columns)

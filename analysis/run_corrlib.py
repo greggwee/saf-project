@@ -93,7 +93,8 @@ def evaluate(inputs, out, space="fast"):
     (out / "notes.txt").write_text("\n".join(rep["notes"]) + f"\nn_test_months: {rep['n_test_months']}\n")
     preds = runner.predictions()
     wins = [w for w in panel.windows if w.window in {r.window for r in results}]
-    write_corrforecast_predictions(out / "predictions", preds[["corrlib"]], panel.y.reindex(preds.index), wins, caps=panel.caps)
+    # Downstream comparisons need the selected model AND its saved benchmarks.
+    write_corrforecast_predictions(out / "predictions", preds, panel.y.reindex(preds.index), wins, caps=panel.caps)
     log.info("evaluated %d windows, %d test months -> %s", len(results), rep["n_test_months"], out)
     return rep
 

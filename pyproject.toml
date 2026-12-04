@@ -13,8 +13,13 @@ dependencies = ["numpy>=1.26,<2.3", "pandas>=2.2,<2.3", "pyarrow>=15", "pandas_m
 
 [project.optional-dependencies]
 dev = ["pytest"]
+evaluation = ["scipy>=1.13", "statsmodels>=0.14"]
+reports = ["reportlab==4.4.9"]
 # saf.corrlib, the model stage (exact pins in requirements-model.txt)
 model = ["scipy>=1.13", "scikit-learn>=1.5", "hmmlearn>=0.3.3", "lightgbm>=4.5", "statsmodels>=0.14"]
+
+[project.scripts]
+saf-evaluate = "saf.evaluation.cli:main"
 
 [tool.setuptools.packages.find]
 include = ["saf*"]
