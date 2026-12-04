@@ -1,0 +1,669 @@
+{
+  "interface_version": "4.0",
+  "package": "saf.evaluation",
+  "base_revision": "e40e7c9",
+  "status": {
+    "code": "feature/testing-stage-corrlib; based on current main",
+    "validation": "See docs/evaluation_validation.md",
+    "real_prices": "20-stock cached public-data comparison with historical placeholder correlation forecasts completed",
+    "actual_corrlib_forecasts": "Not present locally; trained-model economic value not evaluated",
+    "scale": "Full-history 500-stock/PIT run not validated"
+  },
+  "entrypoints": {
+    "cli": "python -m saf.evaluation.cli",
+    "console": "saf-evaluate",
+    "api": "saf.evaluation.suite.run_evaluation(inputs, output_dir, config)",
+    "pdf": "saf.evaluation.report.export_report(output_dir, pdf_path)",
+    "adapter": "saf.evaluation.corrlib.load_corrlib_run"
+  },
+  "mode_selection": {
+    "corrlib": "--corrlib-run plus --models --stock-returns --market-returns --spy-prices; --eligibility recommended",
+    "synthetic": "No external-data options; explicitly labelled synthetic",
+    "price_example": "analysis/run_evaluation_example.py: cached real returns with labelled causal historical placeholders"
+  },
+  "native_prediction_columns": [
+    "month",
+    "target_month",
+    "i",
+    "j",
+    "target",
+    "<each explicitly selected model>"
+  ],
+  "table_columns": {
+    "forecasts_long": [
+      "asof_month",
+      "target_month",
+      "stock_i",
+      "stock_j",
+      "model",
+      "correlation"
+    ],
+    "realized_pairs": [
+      "target_month",
+      "stock_i",
+      "stock_j",
+      "realized_correlation"
+    ],
+    "daily_native": [
+      "date",
+      "asset_id",
+      "ret"
+    ],
+    "market_native": [
+      "month",
+      "mkt_excess",
+      "rf"
+    ],
+    "spy_prices": [
+      "date",
+      "adjusted_close"
+    ],
+    "market_api": [
+      "target_month",
+      "market_return",
+      "risk_free_return"
+    ],
+    "caps_api": [
+      "asof_month",
+      "stock",
+      "market_cap"
+    ]
+  },
+  "conventions": [
+    "Decimal simple returns; annualized decimal-return covariance",
+    "Target month equals origin plus one month",
+    "Stable security IDs; identical date/pair coverage across models",
+    "Unique unordered pairs, no diagonal, finite correlations in [-1,1]",
+    "Complete forecast matrices for GMV; at least two models",
+    "Stock/SPY calendars identical in test months",
+    "Native market mkt_excess is excess return; API market_return is TOTAL return"
+  ],
+  "api_config_defaults": {
+    "first_test_year": 2016,
+    "min_train_months": 60,
+    "benchmark": "historical",
+    "variance_lookback": 252,
+    "cost_bps": 5.0,
+    "risk_aversion": 3.0,
+    "max_stock_weight": 0.25,
+    "block_months": 12,
+    "bootstrap_repetitions": 2000,
+    "seed": 2026
+  },
+  "cli_test_year_default": "2016 for demo; first eligible January after min_train_months for team data",
+  "minimum_history": {
+    "erp_training_months": 60,
+    "prior_stock_daily_returns": 252,
+    "prior_spy_adjusted_prices": 253,
+    "oos_months_to_execute_default_bootstrap": 12,
+    "inference_note": "Meaningful bootstrap inference needs multiple blocks, not just the minimum"
+  },
+  "output_columns": {
+    "accuracy_summary": [
+      "model",
+      "n_months",
+      "n_unique_pairs",
+      "n_pair_months",
+      "mse",
+      "rmse",
+      "mae",
+      "bias",
+      "oos_r2_vs_benchmark"
+    ],
+    "calibration_bins": [
+      "model",
+      "forecast_bin",
+      "n_pair_months",
+      "forecast_mean",
+      "realized_mean"
+    ],
+    "covariance_diagnostics": [
+      "target_month",
+      "model",
+      "covariance_rmse",
+      "correlation_psd_correction_frobenius",
+      "variance_fit_through",
+      "n_assets"
+    ],
+    "forecast_vs_realized": [
+      "asof_month",
+      "target_month",
+      "stock_i",
+      "stock_j",
+      "model",
+      "correlation",
+      "realized_correlation",
+      "error",
+      "squared_error",
+      "absolute_error"
+    ],
+    "gmv_daily": [
+      "date",
+      "strategy",
+      "gross_return",
+      "net_return",
+      "risk_free_return",
+      "turnover",
+      "fee_paid",
+      "net_nav",
+      "is_oracle"
+    ],
+    "gmv_summary": [
+      "strategy",
+      "n_months",
+      "net_cagr",
+      "annual_volatility",
+      "sharpe",
+      "max_drawdown",
+      "traded_notional_per_year",
+      "ending_nav",
+      "is_oracle"
+    ],
+    "gmv_targets": [
+      "strategy",
+      "asof_month",
+      "target_month",
+      "signal_date",
+      "execution_date",
+      "stock",
+      "weight",
+      "is_oracle",
+      "forecast_variance",
+      "realized_variance"
+    ],
+    "loss_difference_intervals": [
+      "model",
+      "benchmark",
+      "n_months",
+      "mean_mse_difference",
+      "ci_95_low",
+      "ci_95_high",
+      "fraction_months_lower_mse",
+      "block_length_months",
+      "bootstrap_repetitions"
+    ],
+    "market_daily": [
+      "date",
+      "strategy",
+      "gross_return",
+      "net_return",
+      "risk_free_return",
+      "beginning_spy_weight",
+      "ending_spy_weight",
+      "executed_target_weight",
+      "turnover",
+      "fee_paid",
+      "net_nav"
+    ],
+    "market_decisions": [
+      "strategy",
+      "asof_month",
+      "target_month",
+      "signal_date",
+      "execution_date",
+      "forecast_excess_return",
+      "forecast_monthly_variance",
+      "target_spy_weight"
+    ],
+    "market_summary": [
+      "strategy",
+      "n_months",
+      "net_cagr",
+      "annual_volatility",
+      "sharpe",
+      "max_drawdown",
+      "traded_notional_per_year",
+      "ending_nav",
+      "is_oracle"
+    ],
+    "monthly_accuracy": [
+      "model",
+      "target_month",
+      "n_pairs",
+      "mse",
+      "mae",
+      "bias",
+      "forecast_average",
+      "realized_average",
+      "rmse"
+    ],
+    "monthly_dataset": [
+      "asof_month",
+      "target_month",
+      "<model>_ew",
+      "<model>_vw (when caps supplied)",
+      "n_pairs",
+      "market_return",
+      "risk_free_return",
+      "market_excess_return"
+    ],
+    "pair_accuracy": [
+      "model",
+      "stock_i",
+      "stock_j",
+      "n_months",
+      "mse",
+      "mae",
+      "bias",
+      "rmse"
+    ],
+    "premium_predictions": [
+      "asof_month",
+      "target_month",
+      "predictor",
+      "fit_through_month",
+      "n_train",
+      "alpha",
+      "beta",
+      "predicted_excess_return",
+      "historical_mean_forecast",
+      "actual_excess_return"
+    ],
+    "premium_regressions": [
+      "predictor",
+      "n_months",
+      "alpha",
+      "beta",
+      "hac_t_beta",
+      "adjusted_r2",
+      "hac_lags",
+      "controls",
+      "fit_kind"
+    ],
+    "premium_scores": [
+      "predictor",
+      "n_months",
+      "mse",
+      "historical_mean_mse",
+      "oos_r2"
+    ]
+  },
+  "optional_output_columns": {
+    "forecast_vs_realized": [
+      "n_observations (daily-data realized inputs)"
+    ]
+  },
+  "additional_outputs": [
+    "manifest.json",
+    "inputs/ snapshots",
+    "optional PDF"
+  ],
+  "known_integration_requirements": [
+    "Pre-entry histories for new PIT constituents",
+    "Audit upstream missing-future-target filtering",
+    "Correct delisting/exit outcomes",
+    "Finite target matrices and complete origin forecast matrices",
+    "Large-scale memory/runtime validation",
+    "Six-page PDF layout validated with two forecast models"
+  ],
+  "dependency_declarations": {
+    "name": "saf",
+    "version": "0.1.0",
+    "description": "SAF project: S&P 500 point-in-time intraday data (saf) and the Bollerslev-Li-Tang correlation forecasting pipeline (corrforecast).",
+    "readme": "README.md",
+    "requires-python": ">=3.10",
+    "dependencies": [
+      "numpy>=1.26",
+      "pandas>=2.2",
+      "pyarrow>=14",
+      "scipy>=1.11",
+      "scikit-learn>=1.4",
+      "pydantic>=2.5",
+      "pyyaml>=6",
+      "statsmodels>=0.14"
+    ],
+    "optional-dependencies": {
+      "dev": [
+        "pytest>=8",
+        "pytest-cov>=4",
+        "ruff>=0.4",
+        "mypy>=1.8",
+        "types-PyYAML"
+      ],
+      "reports": [
+        "reportlab==4.4.9"
+      ]
+    },
+    "scripts": {
+      "corrforecast": "corrforecast.pipeline.cli:main",
+      "saf-evaluate": "saf.evaluation.cli:main"
+    }
+  },
+  "examples_notice": "Schema snippets only; insufficient history for the full pipeline",
+  "sections": {
+    "1_accuracy": {
+      "inputs": [
+        "forecasts_long",
+        "realized_pairs"
+      ],
+      "outputs": [
+        "accuracy_summary",
+        "monthly_accuracy",
+        "pair_accuracy",
+        "forecast_vs_realized",
+        "loss_difference_intervals",
+        "calibration_bins",
+        "covariance_diagnostics (currently via GMV builder)"
+      ],
+      "current_functions": [
+        "accuracy.compare_correlation_forecasts",
+        "accuracy.block_bootstrap_comparison",
+        "accuracy.calibration_bins",
+        "corrlib.load_corrlib_run"
+      ],
+      "scale_changes_planned_not_implemented": [
+        "Monthly forecast/target iterator",
+        "Incremental equally weighted monthly and pair loss summaries",
+        "Partitioned row-level error outputs",
+        "Explicit common scoring mask and exclusion counts for unmeasurable future targets, separate from causal eligibility",
+        "Separate covariance diagnostics and section-only runner"
+      ],
+      "pit_export_change_required": "Retain origin-eligible forecasts even if future target missing; fit training only on past observed targets"
+    },
+    "2_equity_premium": {
+      "inputs": [
+        "Native pair forecasts including earlier history",
+        "Optional archived cap_i/cap_j",
+        "Independent monthly market/RF input"
+      ],
+      "outputs": [
+        "monthly_dataset",
+        "premium_regressions",
+        "premium_predictions",
+        "premium_scores"
+      ],
+      "current_functions": [
+        "premium.build_monthly_dataset",
+        "premium.expanding_window_predictions",
+        "premium.paper_style_regressions",
+        "premium.score_predictions"
+      ],
+      "scale_changes_planned_not_implemented": [
+        "Aggregate EW/VW by origin month while streaming pairs",
+        "Allow reusing saved monthly predictor table"
+      ],
+      "no_dimension_change": "OLS remains one row per month, not one predictor per stock",
+      "optional_extension": "Origin-known macro controls, for fuller paper replication"
+    },
+    "3_market_cash": {
+      "inputs": [
+        "premium_predictions from section 2",
+        "spy_prices",
+        "monthly RF"
+      ],
+      "outputs": [
+        "market_decisions",
+        "market_daily",
+        "market_summary"
+      ],
+      "current_functions": [
+        "timing.build_decisions",
+        "timing.simulate_portfolios",
+        "gmv.summarize_portfolios"
+      ],
+      "scale_changes_planned_not_implemented": [
+        "Standalone small-table input runner, avoiding reloading all pair history"
+      ],
+      "no_dimension_change": "Trading engine holds one market instrument and cash, even with a 500-stock predictor"
+    },
+    "4_gmv": {
+      "inputs": [
+        "Complete native pair forecasts",
+        "Origin-known eligibility",
+        "Past and holding-period daily total returns",
+        "Archived target correlations",
+        "Monthly historical RF",
+        "Optional API annualized realized covariance dictionary"
+      ],
+      "outputs": [
+        "gmv_targets",
+        "gmv_daily",
+        "gmv_summary"
+      ],
+      "current_functions": [
+        "gmv.build_gmv_targets",
+        "gmv.solve_gmv",
+        "gmv.simulate_gmv",
+        "gmv.summarize_portfolios"
+      ],
+      "scale_changes_planned_not_implemented": [
+        "Origin-known eligibility with pre-entry return histories",
+        "Causal weight construction separated from oracle/realized diagnostics",
+        "Active monthly matrix slices instead of all-history float64 arrays",
+        "Profile dense SLSQP and change to validated QP solver only if needed"
+      ],
+      "real_data_requirements": [
+        "Correct membership changes and delisting outcomes",
+        "Complete covariance forecasts",
+        "Identical constraints across methods"
+      ],
+      "proposed_input_not_currently_accepted": {
+        "name": "corporate_action_events",
+        "columns": [
+          "date",
+          "asset_id",
+          "event_type"
+        ],
+        "cash_settlement_convention": "After correct final total return is applied through daily ret, transfer remaining position value to cash without applying payoff twice",
+        "implementation_status": "Not implemented; event treatment, loader and ledger tests must be agreed and added"
+      }
+    }
+  },
+  "assumptions": {
+    "document_version": "4.0",
+    "notice": "Documentation of current code, not an executable configuration. Replace placeholders and validate models using real data before reporting. Portfolio preferences are prespecified design choices, not parameters to optimize on test Sharpe.",
+    "verified_demo_config": {
+      "first_test_year": 2016,
+      "min_train_months": 60,
+      "benchmark": "historical",
+      "variance_lookback": 252,
+      "cost_bps": 5,
+      "risk_aversion": 3,
+      "max_stock_weight": 0.25,
+      "block_months": 12,
+      "bootstrap_repetitions": 2000,
+      "seed": 2026
+    },
+    "risk_free": {
+      "simulation": "2% effective annual RF; monthly return = 1.02**(1/12)-1",
+      "native_adapter": "Independent monthly market/RF input; corrlib market_daily is not a returns file",
+      "units": "Monthly simple returns; --market-units decimal by default; percent explicitly divides BOTH input return columns by 100",
+      "daily_cash": "daily RF = (1+observed monthly RF)**(1/number of observed sessions in that month)-1",
+      "required_improvement": "Replace synthetic RF with documented historical RF; validate source/instrument, units and dates. Use aligned daily cash/funding returns if available.",
+      "real_price_example": "Observed historical Kenneth French monthly RF; not the synthetic 2% annual rate"
+    },
+    "sharpe": {
+      "definition": "sqrt(252)*mean(daily net portfolio return - daily RF)/sample_std(daily net portfolio return - daily RF, ddof=1)",
+      "fees": "Net of modeled trading fees",
+      "units": "Dimensionless, not a percentage",
+      "annualization": "Square-root-of-time convention; assess serial dependence and reporting-frequency sensitivity",
+      "undefined": "NaN / N/A when excess-return standard deviation <= 1e-12; includes the cash benchmark",
+      "applicability": "Parts 1 and 2 produce forecasting statistics, not portfolio Sharpe. Parts 3 and 4 provide realized strategy Sharpe.",
+      "oracles": "Report separately and flag hindsight; never describe oracle Sharpe as achievable"
+    },
+    "sections": {
+      "1": [
+        [
+          "Realized target",
+          "Demo: daily within-month Pearson correlation. Team: stored monthly intraday-based correlation.",
+          "Validate target sampling, coverage and corporate-action treatment; realized estimates are noisy, not population truth."
+        ],
+        [
+          "Weights and horizon",
+          "One month ahead; equal pairs within a month, then equal months. Same pairs/dates across methods.",
+          "Agree the origin-known eligible universe and common scoring mask; report excluded targets without altering causal portfolios."
+        ],
+        [
+          "Inference",
+          "12-month circular blocks, 2,000 draws; conditional approximate 95% interval.",
+          "Check block-length sensitivity and enough independent time blocks. Shared-stock pairs are dependent."
+        ],
+        [
+          "Benchmark",
+          "Demo: previous month's correlation; EWMA alpha=0.25 is a placeholder.",
+          "Use archived baseline and actual group forecasts; do not choose the benchmark after seeing results."
+        ],
+        [
+          "Covariance diagnostic",
+          "Common trailing stock variances; matrix-entry RMSE includes the diagonal before PSD repair.",
+          "Validate the common volatility model and units; keep covariance and correlation metrics distinct."
+        ],
+        [
+          "Sharpe",
+          "Not defined for correlation forecast errors.",
+          "Read the corresponding method's strategy Sharpe in Parts 3 and 4."
+        ]
+      ],
+      "2": [
+        [
+          "Return target and RF",
+          "Supplied broad-market monthly excess return; cached example uses historical French RF. Only the fully synthetic mode uses 2% effective annual RF.",
+          "Confirm source and units; pass --market-units percent when the supplied monthly return columns are percentages."
+        ],
+        [
+          "Correlation aggregate",
+          "EW or VW pair average; individual as-of caps capped at the monthly 90th percentile before pair products.",
+          "Validate historical caps and point-in-time coverage. EW/VW are experiment choices, not automatically optimal."
+        ],
+        [
+          "Regression",
+          "Linear intercept/slope; at least 60 prior months; expanding history; annual coefficient refit.",
+          "Use genuine earlier forecasts; validate specification/refit/window on a validation period, not the final OOS returns."
+        ],
+        [
+          "Controls and inference",
+          "Correlation only; no macro controls. Full-history table uses six-lag HAC inference.",
+          "Add origin-known paper controls for fuller replication and check inference conventions; static fitted values stay out of trading."
+        ],
+        [
+          "Market proxy",
+          "ERP target is broad-market return; Part 3 trades SPY.",
+          "Document and measure proxy differences; a different return target is a separate research specification."
+        ],
+        [
+          "Sharpe",
+          "Not defined for regression coefficients or return forecast errors.",
+          "Evaluate those forecasts through the Part 3 allocation rule; the default trading experiment uses EW predictors."
+        ]
+      ],
+      "3": [
+        [
+          "Volatility forecast",
+          "Sample variance of last 252 daily SPY returns, ddof=1, multiplied by 21 for monthly variance.",
+          "Validate a common forward volatility model; review equal historical weights and the fixed 21-session approximation."
+        ],
+        [
+          "Risk-free rate",
+          "Cached real-price example: historical French monthly RF. Fully synthetic mode: 2% effective annual. Team run: independent supplied historical RF.",
+          "Replace the demo rate with historical RF; confirm series definition, units, date alignment and cash/funding interpretation."
+        ],
+        [
+          "Daily cash accrual",
+          "Spread observed monthly RF into equal compounded daily returns over that month's sessions.",
+          "Prefer observed aligned daily cash returns if available; this retrospective accounting approximation does not set the signal."
+        ],
+        [
+          "Position rule",
+          "Premium / (3 x monthly variance), clipped to [0,1]; risk aversion 3; monthly rebalance.",
+          "Prespecify risk preference and leverage policy; run sensitivity checks without selecting the best test-period Sharpe."
+        ],
+        [
+          "Execution and costs",
+          "First next-month close; 5 bps per dollar bought/sold; no spread, market impact or taxes; no final liquidation.",
+          "Calibrate costs/liquidity and realistic execution with available data; agree end-of-test treatment."
+        ],
+        [
+          "Performance",
+          "Net daily excess Sharpe with sqrt(252); same RF and dates for every strategy. Cash Sharpe is N/A.",
+          "Check serial dependence and daily/monthly reporting sensitivity. Sharpe is dimensionless, not a return percentage."
+        ]
+      ],
+      "4": [
+        [
+          "Stock volatility",
+          "Each stock's last 252 daily sample-return variance x 252; same variance model across correlation methods.",
+          "Validate a common forward volatility estimator and warmup, including pre-entry histories. Correlation-only comparisons keep these fixed."
+        ],
+        [
+          "Matrix repair",
+          "Eigenvalues below 1e-6 are floored, followed by unit-diagonal rescaling.",
+          "Assess conditioning and alternative regularization. Numerical feasibility alone does not establish forecast quality."
+        ],
+        [
+          "Constraints",
+          "Fully invested, long-only, maximum 25% per stock; no mean-return objective.",
+          "Agree concentration/leverage limits before testing; setting cap=1/N forces equal weights. Factor models are optional baselines, not a stock-count requirement."
+        ],
+        [
+          "Execution and fees",
+          "Monthly first-next-close execution; drift holdings; 5 bps per dollar bought/sold; no final liquidation.",
+          "Calibrate asset/liquidity-specific costs and implement an agreed delisting/merger cash-settlement treatment."
+        ],
+        [
+          "RF and Sharpe",
+          "Same monthly-to-daily RF convention as Part 3; RF affects cash/Sharpe, not the fully invested GMV weights.",
+          "Use real aligned RF and validate annualized Sharpe assumptions. Compare every covariance method and benchmark on common dates."
+        ],
+        [
+          "Oracles",
+          "Correlation oracle uses archived future pair targets with common past variances. Full-covariance oracle uses supplied covariance targets or subsequent daily-close covariance; the two target definitions can differ.",
+          "Keep outside causal methods; oracle Sharpe is not achievable performance and need not maximize CAGR."
+        ]
+      ]
+    },
+    "real_price_example": {
+      "data": "Cached yfinance adjusted stock/SPY prices and Kenneth French monthly market/RF returns",
+      "forecast_methods": "Historical persistence and EWMA(alpha=0.25); placeholders, not trained corrlib",
+      "forecast_history": "2006-01 through 2025-12",
+      "test": "2016-01 through 2025-12",
+      "historical_caps": "Unavailable; EW only",
+      "universe": "Previously chosen 20-stock survivor sample, not PIT S&P 500",
+      "ids": "Artificial stable numeric demo IDs mapped to tickers; not actual PERMNOs"
+    }
+  },
+  "documentation": {
+    "editable_spec": "docs/evaluation_handoff.md",
+    "pdf": "Build with python -m saf.evaluation.specification --output artifacts/evaluation_spec.pdf",
+    "assumptions": "docs/evaluation_assumptions.json",
+    "render_command": "python -m saf.evaluation.specification --output docs/evaluation_handoff.pdf",
+    "validation": "docs/evaluation_validation.md"
+  },
+  "prediction_location": "<run>/predictions/forecasts/predictions/year=YYYY/*.parquet; also accepts <run>/forecasts/predictions/year=YYYY",
+  "optional_prediction_columns": [
+    "cap_i",
+    "cap_j"
+  ],
+  "ids": "i and j are direct stable security IDs, normally PERMNOs; never positions in an assets array",
+  "supporting_inputs": {
+    "stock_returns": [
+      "date,asset_id,ret (long)",
+      "date,<stable ID columns> (wide)",
+      "dlycaldt,permno,dlyret (native CRSP v2)"
+    ],
+    "market_returns": [
+      "target_month,market_return,risk_free_return",
+      "month,mkt_excess,rf",
+      "date,mktrf,rf"
+    ],
+    "market_units": "decimal default; --market-units percent explicitly divides both input return columns by 100",
+    "spy_prices": [
+      "date",
+      "adjusted_close"
+    ],
+    "origin_eligibility": [
+      "asof_month",
+      "stock"
+    ],
+    "rejected_market_input": "corrlib market_daily.parquet contains HMM correlation signals, not market returns"
+  },
+  "optional_filters": {
+    "assets": "Explicit prespecified stable IDs; filters before wide-to-long expansion",
+    "forecast_start_end": "Target-month bounds, INCLUDING prior ERP training history; applied via Arrow filtering"
+  },
+  "oracles": {
+    "oracle_correlation": "Future archived target correlation + common past daily variances",
+    "oracle_full_cov": "API supplied realized covariance, else subsequent daily-close covariance; not necessarily the same correlation target",
+    "warning": "Hindsight only, never tradable"
+  },
+  "report_limit": "The optional six-page PDF supports two correlation models; CSV calculations support more"
+}

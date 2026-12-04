@@ -24,6 +24,20 @@ Data is never committed (WRDS / Databento licences). The built `features/` folde
 team Drive, so the model stage runs without WRDS access. See [data/README.md](data/README.md) for
 every dataset and how to rebuild it.
 
+## Downstream evaluation stage
+
+The `feature/testing-stage-corrlib` integration adds four evaluations of saved
+corrlib forecasts: correlation accuracy, equity-premium forecasting, SPY/cash
+allocation and long-only global minimum variance portfolios. See
+[the run guide](docs/evaluation.md), [per-section specification](docs/evaluation_handoff.md)
+and [validation record](docs/evaluation_validation.md).
+
+`pip install -r requirements-evaluation.txt` installs the evaluation/report tools
+without model-training dependencies. `python -m saf.evaluation.cli --help` shows
+how to connect forecast archives and independent stock/market return files.
+The exporter saves benchmarks alongside the selected model. A fast example uses
+cached real prices with explicitly labelled historical placeholder forecasts.
+
 ## Setup
 
 ```bash

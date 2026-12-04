@@ -1,0 +1,86 @@
+# Corrlib evaluation integration: validation
+
+Checked 2026-12-04 on `feature/testing-stage-corrlib`, based on current main
+`e40e7c9`. This is independent of the unmerged v3.1 model-upgrade PR; the adapter
+reads its shared archive format too.
+
+## Checks completed
+
+- Full repository suite: **185 passed, 6 skipped** with model extras installed.
+- Focused evaluation tests: **40 passed**.
+- The actual corrlib writer feeds the native adapter and all four sections in an
+  integration test with noncontiguous PERMNO-like IDs.
+- The existing tiny model-run integration test now checks that selected-model,
+  HAR, persistence and sector-block forecasts are exported together.
+- New tests cover ID preservation, asset/month filtering, missing benchmark
+  errors, incomplete origin-universe rejection, market/RF percentage units,
+  rejection of HMM correlation inputs as returns, oracle separation, and future
+  price changes leaving earlier placeholder forecasts unchanged.
+- A cached-price example produces all 17 result tables, input snapshots, source
+  hashes, settings, a six-page PDF and sample labelled correlation matrices/weights.
+- Lint and formatting passed for the evaluation package, its tests and the thin example runner.
+- The six-page comparison and ten-page specification PDFs were rendered and checked visually.
+
+The six skips are optional legacy corrforecast parity/real-run checks without
+that separate runtime/run. The upstream model tests emit many numerical-backend
+RuntimeWarnings on this Apple Accelerate environment, plus an upstream pandas
+FutureWarning; the tests pass. The evaluation's finite-input correlation repair
+checks its output and handles the known spurious matmul flags locally.
+
+Environment: Python 3.12.14, NumPy 2.2.6, pandas 2.2.3, SciPy 1.18.1,
+statsmodels 0.15.0, pyarrow 26.0.1 and ReportLab 4.4.9. Each run manifest records
+installed evaluation-library versions and source/input hashes.
+
+## What the real-price example establishes
+
+The local cache contains adjusted Yahoo Finance stock prices (2005-11 through
+2025-12), SPY prices (2014-11 through 2025-12), and French monthly market/RF
+returns (2006-01 through 2025-12). The original downloads are retained, not
+refreshed. Twenty previously chosen companies form a fixed exploratory sample.
+
+A mock corrlib archive is built from two forecasts known at each origin:
+previous-month realized daily correlation and an EWMA of past monthly
+correlations with fixed alpha=0.25. The native adapter reads it and runs all four
+sections over 2016-2025, after separate 2006-2015 premium-training history. There
+are 190 pairs per month and 120 common final test months. Real historical RF is
+used; absent historical caps give EW-only predictors.
+
+This demonstrates interface integration and portfolio accounting on real
+returns. It does not measure the team's trained model. Numeric example IDs are
+artificial and mapped to tickers; they are not actual PERMNOs. Daily-close
+correlation targets approximate, but do not reproduce, the intraday target.
+The fixed surviving sample and vendor vintage are not a PIT S&P 500 study.
+
+## Reproduce
+
+```sh
+python -m pip install -r requirements-evaluation.txt
+python -m pip install -e '.[model]' pytest ruff pypdf
+python -m pytest -q --disable-warnings
+ruff check saf/evaluation tests/test_evaluation_*.py analysis/run_evaluation_example.py
+ruff format --check --line-length 100 saf/evaluation tests/test_evaluation_*.py analysis/run_evaluation_example.py
+python analysis/run_evaluation_example.py \
+  --stock-prices path/to/adjusted_daily_close.csv \
+  --spy-prices path/to/spy_adjusted_daily_close.csv \
+  --market-returns path/to/monthly_market.csv \
+  --output-dir artifacts/corrlib_price_example_01
+python -m saf.evaluation.specification --output artifacts/evaluation_spec.pdf
+```
+
+No data are committed. The price example needs the three existing cached source
+files. Full model dependencies are needed for upstream model tests, not to read
+forecasts or run the four evaluations. Use an empty output directory.
+
+## Remaining work
+
+Obtain actual selected-model and benchmark archives. Rerun only `evaluate` from
+saved model windows if the old export omitted benchmark columns. Provide
+compatible stock total returns, market/RF, adjusted SPY and origin eligibility.
+Then validate a real slice with the actual trained forecasts.
+
+Full PIT entry/exit treatment, delisting/merger settlement, and long-history
+500-stock memory/runtime remain unvalidated. Upstream rows dropped for missing
+future targets require an origin-eligibility audit. The six-page PDF supports
+two selected methods; CSV evaluation can compare more. Macro controls are not
+implemented in the new ERP regression. No settings were selected to maximize
+this example's test-period Sharpe.

@@ -1,0 +1,172 @@
+{
+  "document_version": "4.0",
+  "notice": "Documentation of current code, not an executable configuration. Replace placeholders and validate models using real data before reporting. Portfolio preferences are prespecified design choices, not parameters to optimize on test Sharpe.",
+  "verified_demo_config": {
+    "first_test_year": 2016,
+    "min_train_months": 60,
+    "benchmark": "historical",
+    "variance_lookback": 252,
+    "cost_bps": 5,
+    "risk_aversion": 3,
+    "max_stock_weight": 0.25,
+    "block_months": 12,
+    "bootstrap_repetitions": 2000,
+    "seed": 2026
+  },
+  "risk_free": {
+    "simulation": "2% effective annual RF; monthly return = 1.02**(1/12)-1",
+    "native_adapter": "Independent monthly market/RF input; corrlib market_daily is not a returns file",
+    "units": "Monthly simple returns; --market-units decimal by default; percent explicitly divides BOTH input return columns by 100",
+    "daily_cash": "daily RF = (1+observed monthly RF)**(1/number of observed sessions in that month)-1",
+    "required_improvement": "Replace synthetic RF with documented historical RF; validate source/instrument, units and dates. Use aligned daily cash/funding returns if available.",
+    "real_price_example": "Observed historical Kenneth French monthly RF; not the synthetic 2% annual rate"
+  },
+  "sharpe": {
+    "definition": "sqrt(252)*mean(daily net portfolio return - daily RF)/sample_std(daily net portfolio return - daily RF, ddof=1)",
+    "fees": "Net of modeled trading fees",
+    "units": "Dimensionless, not a percentage",
+    "annualization": "Square-root-of-time convention; assess serial dependence and reporting-frequency sensitivity",
+    "undefined": "NaN / N/A when excess-return standard deviation <= 1e-12; includes the cash benchmark",
+    "applicability": "Parts 1 and 2 produce forecasting statistics, not portfolio Sharpe. Parts 3 and 4 provide realized strategy Sharpe.",
+    "oracles": "Report separately and flag hindsight; never describe oracle Sharpe as achievable"
+  },
+  "sections": {
+    "1": [
+      [
+        "Realized target",
+        "Demo: daily within-month Pearson correlation. Team: stored monthly intraday-based correlation.",
+        "Validate target sampling, coverage and corporate-action treatment; realized estimates are noisy, not population truth."
+      ],
+      [
+        "Weights and horizon",
+        "One month ahead; equal pairs within a month, then equal months. Same pairs/dates across methods.",
+        "Agree the origin-known eligible universe and common scoring mask; report excluded targets without altering causal portfolios."
+      ],
+      [
+        "Inference",
+        "12-month circular blocks, 2,000 draws; conditional approximate 95% interval.",
+        "Check block-length sensitivity and enough independent time blocks. Shared-stock pairs are dependent."
+      ],
+      [
+        "Benchmark",
+        "Demo: previous month's correlation; EWMA alpha=0.25 is a placeholder.",
+        "Use archived baseline and actual group forecasts; do not choose the benchmark after seeing results."
+      ],
+      [
+        "Covariance diagnostic",
+        "Common trailing stock variances; matrix-entry RMSE includes the diagonal before PSD repair.",
+        "Validate the common volatility model and units; keep covariance and correlation metrics distinct."
+      ],
+      [
+        "Sharpe",
+        "Not defined for correlation forecast errors.",
+        "Read the corresponding method's strategy Sharpe in Parts 3 and 4."
+      ]
+    ],
+    "2": [
+      [
+        "Return target and RF",
+        "Supplied broad-market monthly excess return; cached example uses historical French RF. Only the fully synthetic mode uses 2% effective annual RF.",
+        "Confirm source and units; pass --market-units percent when the supplied monthly return columns are percentages."
+      ],
+      [
+        "Correlation aggregate",
+        "EW or VW pair average; individual as-of caps capped at the monthly 90th percentile before pair products.",
+        "Validate historical caps and point-in-time coverage. EW/VW are experiment choices, not automatically optimal."
+      ],
+      [
+        "Regression",
+        "Linear intercept/slope; at least 60 prior months; expanding history; annual coefficient refit.",
+        "Use genuine earlier forecasts; validate specification/refit/window on a validation period, not the final OOS returns."
+      ],
+      [
+        "Controls and inference",
+        "Correlation only; no macro controls. Full-history table uses six-lag HAC inference.",
+        "Add origin-known paper controls for fuller replication and check inference conventions; static fitted values stay out of trading."
+      ],
+      [
+        "Market proxy",
+        "ERP target is broad-market return; Part 3 trades SPY.",
+        "Document and measure proxy differences; a different return target is a separate research specification."
+      ],
+      [
+        "Sharpe",
+        "Not defined for regression coefficients or return forecast errors.",
+        "Evaluate those forecasts through the Part 3 allocation rule; the default trading experiment uses EW predictors."
+      ]
+    ],
+    "3": [
+      [
+        "Volatility forecast",
+        "Sample variance of last 252 daily SPY returns, ddof=1, multiplied by 21 for monthly variance.",
+        "Validate a common forward volatility model; review equal historical weights and the fixed 21-session approximation."
+      ],
+      [
+        "Risk-free rate",
+        "Cached real-price example: historical French monthly RF. Fully synthetic mode: 2% effective annual. Team run: independent supplied historical RF.",
+        "Replace the demo rate with historical RF; confirm series definition, units, date alignment and cash/funding interpretation."
+      ],
+      [
+        "Daily cash accrual",
+        "Spread observed monthly RF into equal compounded daily returns over that month's sessions.",
+        "Prefer observed aligned daily cash returns if available; this retrospective accounting approximation does not set the signal."
+      ],
+      [
+        "Position rule",
+        "Premium / (3 x monthly variance), clipped to [0,1]; risk aversion 3; monthly rebalance.",
+        "Prespecify risk preference and leverage policy; run sensitivity checks without selecting the best test-period Sharpe."
+      ],
+      [
+        "Execution and costs",
+        "First next-month close; 5 bps per dollar bought/sold; no spread, market impact or taxes; no final liquidation.",
+        "Calibrate costs/liquidity and realistic execution with available data; agree end-of-test treatment."
+      ],
+      [
+        "Performance",
+        "Net daily excess Sharpe with sqrt(252); same RF and dates for every strategy. Cash Sharpe is N/A.",
+        "Check serial dependence and daily/monthly reporting sensitivity. Sharpe is dimensionless, not a return percentage."
+      ]
+    ],
+    "4": [
+      [
+        "Stock volatility",
+        "Each stock's last 252 daily sample-return variance x 252; same variance model across correlation methods.",
+        "Validate a common forward volatility estimator and warmup, including pre-entry histories. Correlation-only comparisons keep these fixed."
+      ],
+      [
+        "Matrix repair",
+        "Eigenvalues below 1e-6 are floored, followed by unit-diagonal rescaling.",
+        "Assess conditioning and alternative regularization. Numerical feasibility alone does not establish forecast quality."
+      ],
+      [
+        "Constraints",
+        "Fully invested, long-only, maximum 25% per stock; no mean-return objective.",
+        "Agree concentration/leverage limits before testing; setting cap=1/N forces equal weights. Factor models are optional baselines, not a stock-count requirement."
+      ],
+      [
+        "Execution and fees",
+        "Monthly first-next-close execution; drift holdings; 5 bps per dollar bought/sold; no final liquidation.",
+        "Calibrate asset/liquidity-specific costs and implement an agreed delisting/merger cash-settlement treatment."
+      ],
+      [
+        "RF and Sharpe",
+        "Same monthly-to-daily RF convention as Part 3; RF affects cash/Sharpe, not the fully invested GMV weights.",
+        "Use real aligned RF and validate annualized Sharpe assumptions. Compare every covariance method and benchmark on common dates."
+      ],
+      [
+        "Oracles",
+        "Correlation oracle uses archived future pair targets with common past variances. Full-covariance oracle uses supplied covariance targets or subsequent daily-close covariance; the two target definitions can differ.",
+        "Keep outside causal methods; oracle Sharpe is not achievable performance and need not maximize CAGR."
+      ]
+    ]
+  },
+  "real_price_example": {
+    "data": "Cached yfinance adjusted stock/SPY prices and Kenneth French monthly market/RF returns",
+    "forecast_methods": "Historical persistence and EWMA(alpha=0.25); placeholders, not trained corrlib",
+    "forecast_history": "2006-01 through 2025-12",
+    "test": "2016-01 through 2025-12",
+    "historical_caps": "Unavailable; EW only",
+    "universe": "Previously chosen 20-stock survivor sample, not PIT S&P 500",
+    "ids": "Artificial stable numeric demo IDs mapped to tickers; not actual PERMNOs"
+  }
+}
