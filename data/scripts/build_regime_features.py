@@ -1,6 +1,7 @@
 """Write the candidate daily HMM inputs (PCA spectrum, FF factor series, residual correlation).
 
-Reads data/features/ (daily/YYYY-MM.npz, pairs_YYYY-MM.parquet for the month's members),
+Reads data/features/ (daily/YYYY-MM.npz; pairs_YYYY-MM.parquet gives the month's members, without
+it every stock of the daily block is used),
 data/ff/factors_daily.parquet and data/fred/vixcls.csv (both optional). Writes data/model_inputs/features/regime_daily.parquet
 (date + the columns of saf.regime_features.REGIME_COLS). Nothing in corrlib reads it yet; it sits
 beside market_daily.parquet so the HMM can be fed any subset.
@@ -70,20 +71,26 @@ def main():
                 vix[key] = read_fred(f)
             else:
                 log.warning("no %s (python data/scripts/pull_fred_vix.py): the dvix columns are NaN", f)
-    members = {}
+    members, in_block = {}, {}
 
     def permnos_of(month):
+        """The month's members from its pairs file, else the previous month's, else the block's stocks."""
+        if month < args.start:
+            return None
         if month not in members:
-            members[month] = month_members(src, month)
-            if members[month] is None:                     # target month of the last origin: reuse the previous one
-                members[month] = members.get(str(pd.Period(month, "M") - 1))
-        return members[month] if month >= args.start else None
+            m = month_members(src, month)
+            if m is None:
+                m = members.get(str(pd.Period(month, "M") - 1))
+            members[month] = m if m is not None else in_block.get(month)
+        return members[month]
 
     def blocks():
         for m in months:
             p = block_path(src / "daily", m)
             if p.exists():
-                yield m, DailyBlock.load(p)
+                b = DailyBlock.load(p)
+                in_block[m] = b.permnos
+                yield m, b
             else:
                 log.warning("%s: no daily block", m)
 
