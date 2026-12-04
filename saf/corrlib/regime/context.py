@@ -35,7 +35,7 @@ class FoldContext:
 class RegimeContext:
     """What the legs need from the regime in one window."""
 
-    regime: str                                     # requested: "off" | "hmm2"
+    regime: str                                     # requested: "off" | "hmm2" | "hmm2:<input set>"
     clusters: TimeClusters
     model: RegimeModel | None = None
     folds: list[FoldContext] = field(default_factory=list)
@@ -51,7 +51,7 @@ class RegimeContext:
 
     @property
     def effective(self) -> str:
-        return "off" if self.n_states == 1 else "hmm2"
+        return "off" if self.n_states == 1 else self.regime
 
 
 def regime_context(panel: Panel, window: Window, regime: str = "hmm2", with_folds: bool = True,
@@ -87,8 +87,8 @@ def regime_context(panel: Panel, window: Window, regime: str = "hmm2", with_fold
     try:
         clusters.check(tr - 1)
     except ClusterTooSmall as e:
-        log.info("window %d: hmm2 falls back to regime='off': %s", window.window, e)
-        ctx = off(f"hmm2 -> off: {e}")
+        log.info("window %d: %s falls back to regime='off': %s", window.window, regime, e)
+        ctx = off(f"{regime} -> off: {e}")
         ctx.model, ctx.table = r, table
         return ctx
     ctx = RegimeContext(regime, clusters, r, table=table, **extra)

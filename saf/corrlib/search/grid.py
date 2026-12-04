@@ -118,9 +118,15 @@ class GridSearch:
 
     @property
     def regime_fallback(self) -> str | None:
-        """Why hmm2 fell back to regime='off' in this window (None if it did not)."""
-        ctx = self._ctx.get("hmm2")
-        return None if ctx is None else ctx.fallback
+        """Why the HMM regimes fell back to 'off' in this window (None if none did)."""
+        fb = [c.fallback for k, c in self._ctx.items() if k != "off" and c.fallback]
+        return "; ".join(fb) if fb else None
+
+    def hmm_context(self, regime: str | None = None):
+        """Context of `regime` if it ran, else of the first HMM regime that ran (None if only off ran)."""
+        if regime in self._ctx and regime != "off":
+            return self._ctx[regime]
+        return next((c for k, c in self._ctx.items() if k != "off"), None)
 
     def _rows(self, block):
         m = {"train": self.tr, "val": self.va, "test": self.te}[block]
@@ -190,7 +196,7 @@ class GridSearch:
         loss = monthly_loss(pred, self.y_val)
         r2 = 1.0 - loss.sum() / self.har_loss.sum()
         status = "ok"
-        if cfg.regime == "hmm2" and self.context(cfg).fallback:
+        if cfg.regime != "off" and self.context(cfg).fallback:
             status = "ok (hmm2 fell back to off)"
         ev = Evaluated(cfg, stage, status, float(r2), loss, pred)
         ev.seconds = time.perf_counter() - t0
@@ -250,7 +256,9 @@ class GridSearch:
             self.evaluate(c, "1-hmm")
         best_any = self._best(s1)
         hmm = dict(regime=best_any.regime)
-        hmm_on = dict(regime="hmm2") if "hmm2" in self.space.regime else dict(regime="off")
+        best_hmm = (self._best(s1, lambda c: c.regime != "off" and not self.context(c).fallback)
+                    or self._best(s1, lambda c: c.regime != "off"))   # the best input set when several run
+        hmm_on = dict(regime=best_hmm.regime) if best_hmm is not None else dict(regime="off")
         # 2.1: Leg 1
         s21 = self._sample([Config(**hmm, leg1=k, leg1_params=prm, leg2=False) for k, prm in sp.leg1])
         for c in s21:
@@ -283,7 +291,7 @@ class GridSearch:
         var_on = best_l2.lam_var if best_l2.lam_var > 0 else \
             getattr(self._best(pens, lambda c: c.lam_var > 0), "lam_var", None)
         enet = best_l2 if best_l2.lam > 0 else self._best(pens, lambda c: c.lam > 0)
-        return {"hmm": hmm_on if hmm_on["regime"] == "hmm2" else None,
+        return {"hmm": hmm_on if hmm_on["regime"] != "off" else None,
                 "tree": None if tree_on is None else (tree_on.max_leaves, tree_on.min_leaf_pairs),
                 "var": var_on or None,
                 "enet": None if enet is None else (enet.lam, enet.rho),

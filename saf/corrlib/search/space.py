@@ -17,7 +17,7 @@ class Config:
     """One full configuration of a window's model."""
 
     # set 1: HMM
-    regime: str = "off"                     # off | hmm2
+    regime: str = "off"                     # off | hmm2 | hmm2:<input set> (regime/inputs.py)
     # set 2.1: Leg 1
     leg1: str = "off"                       # gbt | rf | off
     leg1_params: tuple = ()                 # sorted (name, value) pairs
@@ -64,7 +64,7 @@ class Config:
     def on(self) -> dict:
         """Which components are switched on (only those that are relevant)."""
         l2 = self.leg2
-        return {"hmm": self.regime == "hmm2",
+        return {"hmm": self.regime != "off",
                 "tree": l2 and self.max_leaves > 1,
                 "var": l2 and self.max_leaves > 1 and self.lam_var > 0,
                 "enet": l2 and self.lam > 0,

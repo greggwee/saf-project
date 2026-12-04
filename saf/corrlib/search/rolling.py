@@ -100,7 +100,7 @@ class RollingRunner:
                 if r is not None:
                     leafs.append({"window": w.window, **r})
         summary = {"regime": cfg.regime, "hmm2_fallback": gs.regime_fallback}
-        hctx = gs._ctx.get("hmm2")
+        hctx = gs.hmm_context(cfg.regime)
         if hctx is not None and hctx.model is not None:
             tab = hctx.table
             train = tab[tab["block"] == "train"]
