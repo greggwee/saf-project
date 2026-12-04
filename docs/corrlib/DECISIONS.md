@@ -266,6 +266,36 @@ conflict.
     `analysis/make_tables.py` ends with notes that define each column and row
     (`saf/report.py`), so it reads without the text.
 
+42. **Leg 2 grid (`leg2` space, coordinate search).** Leg 1 is switched off for this search: on
+    v3.1 it won few windows and doubles the search time; Leg 2 is the model we want to read.
+    Fixed: tanh link (identity is kept only as the BLT lasso benchmark, which is reported but not
+    selectable outside the space), PSD constraint on, `min_leaf_pairs = 500` and `max_leaves =
+    100` (a ceiling; the penalized split search and the inner-fold path pick the size), and
+    `max_train_pairs = 60,000` (was 20,000: 100 leaves × 500 pairs need 50,000). Searched: HMM
+    on/off, tree on/off (off also drops λ_var and per-leaf tuning), per-leaf tuning on/off, and
+    25-value grids for λ_var (0, 1e-2 … 1e2) and λ (0, 1e-5 … 1e-1). The ρ grid is 0, 0.04, …, 1,
+    i.e. 26 values (the brief asked for 25 values with a 0.04 step; the step was kept). The joint
+    grid (~15,000 settings) is too large, so the search is staged: HMM, tree, then coordinate
+    sweeps of λ_var, λ, ρ (two passes), then per-leaf, then a one-at-a-time ablation of the five
+    searched components; "leg1", "link", "psd" and "leg2" are not components of this space, so
+    they are neither ablated nor counted by the simplest-model rule (`SearchSpace.components`).
+    Coordinate search can miss interactions between penalties; the second pass limits that.
+43. **Penalized splits.** Before this, λ_var was not in the tree's split criterion (ridge on
+    Fisher-z with penalty `split_alpha·n`); it only acted in the leaf fit. With
+    `penalized_splits=True` the split gain is the penalized local objective of the final fit
+    (SPEC grouping/): the variance term is the squared Frobenius norm of the centred leaf
+    coefficients, with the size-weighted centre and an unweighted sum over leaves, on the
+    standardised design. The ridge part uses N·λ with N the state's total weight (the old search
+    used the node's own n). Approximations: the other leaves and the centre are frozen while one
+    leaf is split; IRLS surrogate for tanh; the shortlist of 5 for ρ > 0; the penalties are those
+    of the configuration that first grows the tree for its regime (in the `leg2` search: λ = 1e-3,
+    ρ = 0.5, λ_var = 1), and the partition is reused while λ_var, λ, ρ are swept. That circularity
+    is deliberate: regrowing a 100-leaf tree for each of ~150 penalty settings is too slow, and the
+    spec tunes the tree before the penalties. The size is chosen on the nested path T₁ ⊂ … ⊂ T_max
+    by the inner-fold loss of the shared-penalty fit (fewest leaves within `cv_tol`); a leaf with
+    no fitting rows in an early fold is predicted by the size-weighted centre. The default
+    (`penalized_splits=False`) is unchanged and reproduces the previous trees exactly.
+
 ## Further work
 
 - The spec's regime further work: forecasted month mix, soft memberships, other or several

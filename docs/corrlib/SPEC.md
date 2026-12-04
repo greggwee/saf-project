@@ -275,7 +275,8 @@ Implements [HMM usage](#hmm-usage).
 - `ModelTree(split_vars, max_leaves, min_leaf_pairs, min_leaf_months=12)` is fitted within each regime on the train window. Its size is limited by `max_leaves`, the number of local models wanted.
 - CART criterion: the target to minimize is the loss of the fitted regression in each leaf, not the variance of y. A candidate split is scored by the reduction in the leaves' penalized regression loss.
 - For speed, the split search uses closed-form ridge on the Fisher-z target, atanh(clip(y, −0.999, 0.999)). It is computed from running sums of XᵀX and Xᵀy over the sorted values of each split variable. This is exact for `link="identity"` and a proxy for `link="tanh"`; the final leaf models are refitted with the true link and penalty (see models/).
-- A split is kept only if it lowers loss on inner walk-forward folds within the train window (Leakage rule 4). Then the tree grows to `max_leaves` and is pruned by inner-fold loss.
+- **Penalized splits** (`penalized_splits=True`, used by the `leg2` search space). A split is scored by the objective of the final leaf fit, on the correlation scale: per leaf, value(θ) = SSE(θ) + μ‖θ − θ̄‖² + N·λ(1−ρ)‖θ[1:]‖² + 2N·λρ‖θ[1:]‖₁ with μ = 2N·λ_var/L′ (2N times the leaf's share of (1/2N) Σ w (y − f)² + P(λ; θ), see penalty/). N is the state's total fit weight, θ̄ the size-weighted centre of the current leaves, L′ the number of leaves after the split; gain = value(parent) − value(left) − value(right). For tanh the SSE is the IRLS surrogate at the node's current θ (working response u + (y − tanh u)/f′, weights w·f′², f′ floored at 1e-3); identity is exact. ρ = 0 has a closed form; for ρ > 0 every threshold is ranked by the ρ = 0 form and the 5 best per node are re-scored by coordinate descent. Approximations, all corrected by the final joint refit: the other leaves and θ̄ are frozen while a leaf is split; λ_var, λ, ρ are held fixed during growth (the tree is grown before the penalties are tuned, see Hyperparameters and search). After every split each leaf's best candidate is recomputed (θ̄ and L′ moved), so best-first growth gives nested trees T₁ ⊂ … ⊂ T_max. The size is the fewest leaves whose inner-fold loss (shared-penalty `fit_leaves` refitted per fold, true link, no PSD) is within `cv_tol` (default 0) of the best on that path; this replaces bottom-up pruning. The PSD constraint is never used inside the tree.
+- A split is kept only if it lowers loss on inner walk-forward folds within the train window (Leakage rule 4). Then the tree grows to `max_leaves` and is pruned by inner-fold loss (bottom-up by default, on the nested path with penalized splits).
 - **Splits use the features x** (the 25 raw features, thresholds in feature units), never the stock characteristics z: the local models should differ where the correlation dynamics differ, for example between pairs with low and high recent correlation. A pair's leaf can therefore change from month to month. Minimum leaf size: `min_leaf_pairs` distinct pairs, 12 distinct target months, and `min_leaf_pairs × 12` rows. (`split_on="characteristics"` keeps the v3 split on z; it is not searched.)
 - Output: a `Partition` mapping each row to (state, leaf), so that f_ij,t = f⁽ˡ⁾(x_ij,t) when x_ij,t ∈ bin⁽ˡ⁾, plus the tree hierarchy.
 
@@ -431,6 +432,7 @@ Grouped as on the whiteboard: 1 = HMM, 2.1 = Leg 1 (tree models), 2.2 = Leg 2 (m
 | Set | Parameter | Grid (`default`) | Random range (`fast`) |
 | --- | --- | --- | --- |
 | 1. HMM | Number of states K (`regime`) | **off** (K = 1), hmm2, hmm3, hmm4 | same (all evaluated) |
+| 1. HMM | Input set (`regime="hmmK:<set>"`, DECISIONS 16a) | rc_ew alone (set A); others with `--hmm-inputs A,D,Fd` | same |
 | 2.1 Leg 1 | Kind | gbt, rf, **off** | gbt or rf, 6 draws |
 | 2.1 Leg 1 | GBT: learning rate; num leaves; min child rows | 0.03 / 0.1; 15 / 63; 500 / 5,000 | log-uniform 0.02–0.2; 7–127; 200–20,000 |
 | 2.1 Leg 1 | RF: min samples per leaf; max features | 50 / 1,000; 0.3 / 0.6 | log-uniform 20–5,000; uniform 0.2–0.8 |
@@ -443,6 +445,17 @@ Grouped as on the whiteboard: 1 = HMM, 2.1 = Leg 1 (tree models), 2.2 = Leg 2 (m
 | 2.2 Leg 2 | Link | tanh, **identity** | either |
 | 2.2 Leg 2 | PSD constraint in training | True, **False** | either |
 | 2.2 Leg 2 | Leg on/off | on, **off** | same |
+
+**Leg 2 search (`leg2` space, `leg2_space()`, DECISIONS 42).** Leg 1 is off; link tanh, PSD constraint on, max leaves 100 (a ceiling: penalized splits and the inner-fold path decide the size), min leaf 500 pairs, 60,000 training pairs. Searched: HMM (off / hmm2, or more regimes with `--hmm-inputs`), tree on (100) / off (1), per-leaf tuning on / off, and three penalty grids, each rounded to 2 significant digits.
+
+| Parameter | Grid (`leg2`) |
+| --- | --- |
+| λ^var (tree on only) | **0** and 24 log-spaced values 1e-2 … 1e2 (25) |
+| λ | **0** and 24 log-spaced values 1e-5 … 1e-1 (25) |
+| ρ (λ > 0 only) | 0, 0.04, …, 1 (26) |
+| Per-leaf (λ_l, ρ_l) | the same λ and ρ grids per leaf, within the per-leaf time budget |
+
+The joint grid has about 15,000 penalty settings, so the search is staged (coordinate search): 1. HMM on/off at λ = 1e-3, ρ = 0.5, one leaf; 2. tree on/off (grown at λ_var = 1, then fixed); 3. sweeps of λ_var, then λ, then ρ over their whole grids, the others at the current best, twice; 4. per-leaf tuning on/off; 5. one-at-a-time ablation of hmm, tree, var, enet, per_leaf, then the selection rule below, counting only those five components.
 
 Ranges were reviewed on the first full run (DECISIONS 39): λ ≥ 0.1 zeroes every slope on standardised features and λ_var < 1e-2 has no effect, so those values were null in disguise; the relevance of every value is reported after each run (`hyperparameters.csv`: best validation R² with the value, gap to the window's best, share of windows selecting it).
 
