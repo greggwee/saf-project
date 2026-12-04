@@ -27,7 +27,7 @@ import pandas as pd  # noqa: E402
 
 from saf.corrlib import from_corrforecast, validate_inputs, write_corrforecast_predictions  # noqa: E402
 from saf.corrlib.regime.inputs import expand_regimes  # noqa: E402
-from saf.corrlib.search import RollingRunner, SearchSpace, fast_space, params  # noqa: E402
+from saf.corrlib.search import RollingRunner, SearchSpace, fast_space, leg2_space, params  # noqa: E402
 
 INPUTS = ROOT / "data" / "model_inputs"
 OUT = ROOT / "results" / "corrlib_15min"
@@ -40,6 +40,8 @@ def search_space(name, hmm_inputs=("A",)):
     ``default``: grid search over the spec's full grid with every on/off permutation (hours per
     window on the full panel). ``fast``: random search over the same ranges, a few draws per stage
     and a one-at-a-time ablation (tens of minutes per window). ``smoke``: tiny, for tests.
+    ``leg2``: Leg 2 only (Leg 1 off, tanh, PSD, 100-leaf penalized tree, 60,000 pairs), staged
+    coordinate search over 25-value penalty grids (``saf.corrlib.search.leg2_space``).
     ``hmm_inputs``: HMM input sets compared in stage 1 (saf.corrlib.regime.inputs; "A" = rc_ew alone).
     """
     space = _named_space(name)
@@ -51,6 +53,8 @@ def _named_space(name):
         return SearchSpace()
     if name == "fast":
         return fast_space(max_train_pairs=20_000)
+    if name == "leg2":
+        return leg2_space()
     if name == "smoke":
         return SearchSpace(regime=("off", "hmm2", "hmm3"),
                            leg1=[("gbt", params(dict(learning_rate=0.1, num_leaves=7, min_child_samples=20)))],
@@ -112,7 +116,7 @@ def main():
     a.add_argument("--inputs", default=str(INPUTS))
     a.add_argument("--out", default=str(OUT))
     a.add_argument("--window", type=int, action="append", help="window number (repeatable; default all)")
-    a.add_argument("--space", default="fast", choices=["fast", "default", "smoke"])
+    a.add_argument("--space", default="fast", choices=["fast", "leg2", "default", "smoke"])
     a.add_argument("--hmm-inputs", default="A",
                    help="comma-separated HMM input sets compared in stage 1, e.g. A,D,Fd "
                         "(saf.corrlib.regime.inputs.INPUT_SETS, or columns joined by '+'); default A = rc_ew")

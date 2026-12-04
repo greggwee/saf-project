@@ -18,7 +18,9 @@ Run:
   modal run analysis/modal_corrlib.py --stage evaluate                # once, after every window
   modal volume get saf-model /results/corrlib_15min results/          # CSVs + predictions locally
 
-``--space fast`` (default) or ``--space default`` (the spec's full grid; hours per window);
+``--space fast`` (default), ``--space leg2`` (Leg 2 only, staged coordinate search) or
+``--space default`` (the spec's full grid; hours per window); ``--hmm-inputs A,D,Fd`` compares HMM
+input sets (needs features/regime_daily.parquet in the model inputs);
 ``--run NAME`` keeps several result sets apart; ``--force`` refits windows already saved.
 """
 import os
@@ -77,26 +79,31 @@ def windows():
 
 
 @app.function(volumes={VOL: vol}, cpu=8, memory=65536, timeout=WINDOW_TIMEOUT, max_containers=MAX_CONTAINERS)
-def fit(window: int, space: str, run: str):
+def fit(window: int, space: str, run: str, hmm_inputs: str = "A"):
     """Search + forecast one window; writes results/<run>/window_NNN.pkl."""
     vol.reload()
-    _runner().fit_window(INPUTS, window, f"{RESULTS}/{run}", space)
+    _runner().fit_window(INPUTS, window, f"{RESULTS}/{run}", space, _sets(hmm_inputs))
     vol.commit()
     return window
 
 
 @app.function(volumes={VOL: vol}, cpu=8, memory=98304, timeout=4 * 3600)
-def evaluate(space: str, run: str):
+def evaluate(space: str, run: str, hmm_inputs: str = "A"):
     """Out-of-sample evaluation once over the saved windows; returns the R² / DM table."""
     vol.reload()
-    rep = _runner().evaluate(INPUTS, f"{RESULTS}/{run}", space)
+    rep = _runner().evaluate(INPUTS, f"{RESULTS}/{run}", space, _sets(hmm_inputs))
     vol.commit()
     return rep["oos"].to_string(index=False)
 
 
+def _sets(hmm_inputs: str) -> tuple:
+    """"A,D,Fd" -> ("A", "D", "Fd"): the HMM input sets (run_corrlib --hmm-inputs)."""
+    return tuple(x for x in hmm_inputs.split(",") if x)
+
+
 @app.local_entrypoint()
 def main(stage: str = "fit", window: int = -1, space: str = "fast", run: str = "corrlib_15min",
-         force: bool = False):
+         force: bool = False, hmm_inputs: str = "A"):
     if stage == "inputs":
         build_inputs.remote()
         print(f"model inputs written to {VOLUME_NAME}:/model_inputs")
@@ -105,7 +112,7 @@ def main(stage: str = "fit", window: int = -1, space: str = "fast", run: str = "
         print(windows.remote()[1])
         return
     if stage == "evaluate":
-        print(evaluate.remote(space, run))
+        print(evaluate.remote(space, run, hmm_inputs))
         return
     done = {int(e.path.split("_")[-1][:3]) for e in vol.listdir(f"/results/{run}") if e.path.endswith(".pkl")} \
         if _exists(f"/results/{run}") else set()
@@ -117,8 +124,8 @@ def main(stage: str = "fit", window: int = -1, space: str = "fast", run: str = "
         raise SystemExit(f"unknown stage {stage!r}: inputs, windows, fit, status, evaluate")
     todo = [window] if window >= 0 else windows.remote()[0]
     todo = [w for w in todo if force or w not in done]
-    print(f"fitting windows {todo} with space={space!r}, run={run!r}")
-    for w in fit.map(todo, kwargs={"space": space, "run": run}):
+    print(f"fitting windows {todo} with space={space!r}, hmm_inputs={hmm_inputs!r}, run={run!r}")
+    for w in fit.map(todo, kwargs={"space": space, "run": run, "hmm_inputs": hmm_inputs}):
         print(f"window {w} done")
 
 

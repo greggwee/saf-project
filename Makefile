@@ -1,6 +1,7 @@
 # One command per stage (repo_guidelines.md, section 3). `make help` lists the targets.
 PY ?= python
 SPACE ?= fast
+HMM_INPUTS ?= A
 RESULTS ?= results/corrlib_15min
 
 .PHONY: help install test features model-inputs model modal-inputs modal-fit modal-status \
@@ -22,20 +23,20 @@ model-inputs:  ## data/features/ -> data/model_inputs/
 	$(PY) data/scripts/build_model_inputs.py
 
 model:  ## corrlib, every window then the evaluation, locally -> results/corrlib_15min/
-	$(PY) analysis/run_corrlib.py fit --space $(SPACE)
-	$(PY) analysis/run_corrlib.py evaluate --space $(SPACE)
+	$(PY) analysis/run_corrlib.py fit --space $(SPACE) --hmm-inputs $(HMM_INPUTS)
+	$(PY) analysis/run_corrlib.py evaluate --space $(SPACE) --hmm-inputs $(HMM_INPUTS)
 
 modal-inputs:  ## model inputs on Modal (volume saf-model holds /features)
 	modal run analysis/modal_corrlib.py --stage inputs
 
 modal-fit:  ## every window in parallel on Modal, detached
-	modal run --detach analysis/modal_corrlib.py --stage fit --space $(SPACE)
+	modal run --detach analysis/modal_corrlib.py --stage fit --space $(SPACE) --hmm-inputs $(HMM_INPUTS)
 
 modal-status:  ## windows done on Modal
 	modal run analysis/modal_corrlib.py --stage status
 
 modal-evaluate:  ## evaluation on Modal, then copy the results here
-	modal run analysis/modal_corrlib.py --stage evaluate --space $(SPACE)
+	modal run analysis/modal_corrlib.py --stage evaluate --space $(SPACE) --hmm-inputs $(HMM_INPUTS)
 	modal volume get --force saf-model /results/corrlib_15min results/
 
 tables:  ## paper/tables/*.tex from $(RESULTS)/
