@@ -35,7 +35,7 @@ class FoldContext:
 class RegimeContext:
     """What the legs need from the regime in one window."""
 
-    regime: str                                     # requested: "off" | "hmmK"
+    regime: str                                     # requested: "off" | "hmmK" | "hmmK:<input set>"
     clusters: TimeClusters
     model: RegimeModel | None = None
     folds: list[FoldContext] = field(default_factory=list)
@@ -51,8 +51,8 @@ class RegimeContext:
 
     @property
     def effective(self) -> str:
-        """The regime actually used after any fallback ("off" or "hmmK")."""
-        return regime_name(self.n_states)
+        """The regime actually used after any fallback ("off", "hmmK" or "hmmK:<set>")."""
+        return regime_name(self.n_states, self.regime)
 
 
 def regime_context(panel: Panel, window: Window, regime: str = "hmm2", with_folds: bool = True,
@@ -85,14 +85,14 @@ def regime_context(panel: Panel, window: Window, regime: str = "hmm2", with_fold
 
     reasons = []
     for K in range(n_states_of(regime), 1, -1):
-        name = regime_name(K)
+        name = regime_name(K, regime)
         r = fitted(name, "window", *fit_period(window))
         table = r.month_table(panel.M, window)
         clusters = TimeClusters(table, n_states=K)
         try:
             clusters.check(tr - 1)
         except ClusterTooSmall as e:
-            nxt = regime_name(K - 1)
+            nxt = regime_name(K - 1, regime)
             log.info("window %d: %s falls back to %s: %s", window.window, name, nxt, e)
             reasons.append(f"{name} -> {nxt}: {e}")
             continue

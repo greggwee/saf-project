@@ -267,11 +267,12 @@ class RollingRunner:
             if not K or K < 2:
                 continue
             w = next(x for x in self.panel.windows if x.window == r.window)
-            hmm = RegimeModel(regime_name(int(K))).fit(self.panel.M, *fit_period(w))
+            like = r.regime_summary.get("hmm_regime")
+            hmm = RegimeModel(regime_name(int(K), like)).fit(self.panel.M, *fit_period(w))
             first, last = (w.test[0] - 1).start_time, (w.test[1] - 1).end_time
             pi = hmm.filter(self.panel.M, end=last)
             pi = pi[pi.index >= first]
-            rows.append(pd.DataFrame({"window": r.window, "date": pi.index, "K": int(K),
+            rows.append(pd.DataFrame({"window": r.window, "date": pi.index, "K": int(K), "hmm_regime": hmm.regime,
                                       "selected_regime": r.selected.regime != "off",
                                       "p_top": pi.iloc[:, -1].to_numpy(),
                                       "rc_ew": self.panel.M.loc[pi.index, "rc_ew"].to_numpy()}))

@@ -1,7 +1,8 @@
 """Grid search in one window: fit on train, score on validation, ablate, select (SPEC search/).
 
 Stages (default):
-  1    HMM (set 1): regime ∈ {off, hmm2, hmm3, …} (the number of states K), with Leg 2 at
+  1    HMM (set 1): regime ∈ {off, hmm2, hmm3, …, hmmK:<input set>} (the number of states K
+       and the HMM's input columns, regime/inputs.py), with Leg 2 at
        max_leaves = 1 and mid-range penalties; off is always evaluated.
   bench  BLT-style pooled lasso (no regime, one leaf, identity link, ρ = 1) over the λ grid.
   2.1  Leg 1 (set 2.1) with the best HMM.
@@ -148,6 +149,12 @@ class GridSearch:
         """All fallbacks of this window in one string (None if no regime fell back)."""
         fb = self.regime_fallbacks
         return "; ".join(fb.values()) if fb else None
+
+    def hmm_context(self, regime: str | None = None):
+        """Context of `regime` if it ran, else of the first HMM regime that ran (None if only off ran)."""
+        if regime in self._ctx and regime != "off":
+            return self._ctx[regime]
+        return next((c for k, c in self._ctx.items() if k != "off"), None)
 
     def _rows(self, block):
         m = {"train": self.tr, "val": self.va, "test": self.te}[block]
@@ -332,7 +339,8 @@ class GridSearch:
             self.evaluate(c, "1-hmm")
         best_any = self._best(s1)
         hmm = dict(regime=best_any.regime)
-        best_hmm = self._best(s1, lambda c: c.regime != "off")
+        best_hmm = (self._best(s1, lambda c: c.regime != "off" and not self.context(c).fallback)
+                    or self._best(s1, lambda c: c.regime != "off"))   # prefer a regime that kept its K
         hmm_on = dict(regime=best_hmm.regime) if best_hmm is not None else None
         # benchmark: BLT-style pooled lasso
         if sp.lasso_benchmark:

@@ -90,6 +90,11 @@ def from_corrforecast(run_dir, windows: list[int] | None = None, validate: bool 
     M = pd.read_parquet(fdir / "market_daily.parquet")
     M["date"] = pd.to_datetime(M["date"]).astype("datetime64[ns]")   # pandas 2.x keeps parquet's unit
     M = M.set_index("date").sort_index()
+    extra = fdir / "regime_daily.parquet"                  # optional candidate HMM inputs (saf.regime_features)
+    if extra.exists():
+        E = pd.read_parquet(extra)
+        E["date"] = pd.to_datetime(E["date"]).astype("datetime64[ns]")
+        M = M.join(E.set_index("date").drop(columns=[c for c in E.columns if c in M.columns]), how="left")
     labels = pd.read_parquet(fdir / "labels.parquet")
     labels["target_month"] = pd.PeriodIndex(pd.to_datetime(labels["target_month"]), freq="M")
     for c in ("label_start", "label_end"):
@@ -110,8 +115,10 @@ def from_corrforecast(run_dir, windows: list[int] | None = None, validate: bool 
         from dataclasses import replace
         wins = [w if w.window in windows else replace(w, usable=False, reason="not selected")
                 for w in wins]
-    panel = Panel(X=X, y=y, Z=Z, M=M[[c for c in cols.get("market_daily", MARKET_DAILY_COLS)
-                                     if c in M.columns]],
+    keep = list(cols.get("market_daily", MARKET_DAILY_COLS))
+    if extra.exists():
+        keep += [c for c in E.columns if c != "date" and c not in keep]
+    panel = Panel(X=X, y=y, Z=Z, M=M[[c for c in keep if c in M.columns]],
                   windows=wins, labels=labels, caps=caps, config=cfg)
     test_months = np.concatenate([w.months("test") for w in wins if w.usable]) if any(w.usable for w in wins)         else np.array([], np.int64)
     panel.meta["n_test_rows_nan_target"] = int(np.isin(nan_target_months, test_months).sum())

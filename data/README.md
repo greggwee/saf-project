@@ -75,3 +75,21 @@ off-diagonal daily realized correlations of the month's S&P 500 members, and the
 (`rv_ew`). `labels.parquet` gives the first and last session of every target month. corrlib builds its
 48/12/6-month windows from these files (`saf.model_inputs`, `docs/corrlib/SPEC.md`).
 
+### Candidate HMM inputs (regime features)
+
+```bash
+python data/scripts/build_regime_features.py     # features/ (+ ff/) -> model_inputs/features/regime_daily.parquet
+```
+
+Daily series beyond `rc_ew` for the regime HMM (`saf.regime_features`), all causal: PCA spectrum of
+the correlation matrix over the last 21 sessions of stacked 15-min returns (`pc1_share`,
+`pc2_5_share`, `eff_rank`, `n_factors`), mean daily-return correlation over 63 sessions before and
+after regressing on the Fama-French factors (`rho_63`, `rho_res_63`), and market / style factor
+series from `ff/factors_daily` (`mkt_vol_21`, `mkt_ret_21`, `mkt_dd_252`, `style_vol_21`,
+`fcorr_mkt_hml_63`). The pull has mktrf, smb, hml, umd; RMW and CMA (FF5) are used once added to the
+pull. `dvix_5` and `dvix_21` are the 5- and 21-session log changes of the VIX (the level is not
+used); download the public FRED series first with `python data/scripts/pull_fred_vix.py`
+(`fred/vixcls.csv`). corrlib joins `regime_daily.parquet` onto its daily panel when it sits beside
+`market_daily.parquet`; choose the HMM inputs with `python analysis/run_corrlib.py fit --hmm-inputs A,D,Fd`
+(sets in `saf/corrlib/regime/inputs.py`, rationale in `docs/corrlib/DECISIONS.md` 16a).
+

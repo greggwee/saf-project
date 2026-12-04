@@ -42,7 +42,7 @@ class Config:
     """One full configuration of a window's model."""
 
     # set 1: HMM
-    regime: str = "off"                     # off | hmmK (K states)
+    regime: str = "off"                     # off | hmmK | hmmK:<input set> (regime/inputs.py)
     # set 2.1: Leg 1
     leg1: str = "off"                       # gbt | rf | off
     leg1_params: tuple = ()                 # sorted (name, value) pairs

@@ -75,6 +75,22 @@ first v3 design (S up to 4, three inputs, restarts, month mix); it was reworked 
 16. **Time clusters are hard only**, as in the spec; soft memberships, the month mix,
     more states and inputs are further work.
 
+16a. **Configurable HMM inputs.** `regime` is "off", "hmmK" (ρ̄ alone, unchanged) or
+    "hmmK:<set>", with <set> a key of `regime/inputs.py:INPUT_SETS` (A rc_ew; B +rv_ew; C
+    rc_ew, rc_vw, rc_disp; D rc_ew, rc_disp, rv_ew; Dd = D + dvix_5; E all four market columns;
+    F rc_ew, pc2_5_share, mkt_vol_21; Fd = F + dvix_5; G = F + rho_res_63) or columns joined by
+    "+". One column is fitted as in 10 (raw, diagonal). Several columns are Fisher-transformed
+    (correlation-type ones), standardised on the fitting days only, and fitted with full
+    covariance; the first column orders the states, so a set starts with a column that rises in
+    stress. Filter, month states, the 12-month fallback (K -> K − 1 with the same input set, down
+    to "off") and the inner-fold refits are unchanged. The extra columns come from
+    `features/regime_daily.parquet` (`saf.regime_features`), which the loader joins onto `M`
+    without overwriting `market_daily` columns; a missing column raises a KeyError naming it.
+    Stage 1 compares every regime of `SearchSpace.regime` on validation R²; `analysis/run_corrlib.py
+    --hmm-inputs A,D,Fd` expands each K of the space over the sets (`inputs.expand_regimes`). The
+    best HMM regime that kept its K is the one switched "on" in the ablation. BIC counts
+    K(k + covariance terms) + K(K − 1) + (K − 1) parameters.
+
 ## Leg 2
 
 17. **Split variables.** For every `<c>_i`, `<c>_j` pair of Z (beta, size, bm,
