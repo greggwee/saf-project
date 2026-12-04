@@ -89,5 +89,7 @@ series from `ff/factors_daily` (`mkt_vol_21`, `mkt_ret_21`, `mkt_dd_252`, `style
 `fcorr_mkt_hml_63`). The pull has mktrf, smb, hml, umd; RMW and CMA (FF5) are used once added to the
 pull. `dvix_5` and `dvix_21` are the 5- and 21-session log changes of the VIX (the level is not
 used); download the public FRED series first with `python data/scripts/pull_fred_vix.py`
-(`fred/vixcls.csv`). Not read by corrlib yet.
+(`fred/vixcls.csv`). corrlib joins `regime_daily.parquet` onto its daily panel when it sits beside
+`market_daily.parquet`; choose the HMM inputs with `python analysis/run_corrlib.py fit --hmm-inputs A,D,Fd`
+(sets in `saf/corrlib/regime/inputs.py`, rationale in `docs/corrlib/DECISIONS.md` 16a).
 

@@ -32,19 +32,26 @@ OUT = ROOT / "results" / "corrlib_15min"
 log = logging.getLogger("run_corrlib")
 
 
-def search_space(name):
+def hmm_regimes(inputs=("A",)):
+    """Regime names of the HMM input sets (saf.corrlib.regime.inputs): "A" is plain "hmm2"; "off" is always in."""
+    return ("off", *dict.fromkeys("hmm2" if k == "A" else f"hmm2:{k}" for k in inputs))
+
+
+def search_space(name, hmm_inputs=("A",)):
     """``default``: the spec's grid (hours per window on the full panel). ``fast``: one GBT, small
-    trees and penalty grids, shared penalties only (minutes per window). ``smoke``: tiny, for tests."""
+    trees and penalty grids, shared penalties only (minutes per window). ``smoke``: tiny, for tests.
+    ``hmm_inputs``: the HMM input sets compared in stage 1 (see ``hmm_regimes``)."""
+    regime = hmm_regimes(hmm_inputs)
     if name == "default":
-        return SearchSpace()
+        return SearchSpace(regime=regime)
     if name == "fast":
-        return SearchSpace(regime=("off", "hmm2"),
+        return SearchSpace(regime=regime,
                            leg1=[("gbt", params(dict(learning_rate=0.1, num_leaves=31, min_child_samples=2000)))],
                            max_leaves=(1, 4), min_leaf_pairs=(5000,), lam_var=(0.0, 1.0), lam=(0.0, 1e-3),
                            rho=(0.5,), link=("tanh",), per_leaf=(False,), max_configs_per_stage=20,
                            max_train_pairs=20_000)
     if name == "smoke":
-        return SearchSpace(regime=("off", "hmm2"),
+        return SearchSpace(regime=regime,
                            leg1=[("gbt", params(dict(learning_rate=0.1, num_leaves=7, min_child_samples=20)))],
                            max_leaves=(1, 2), min_leaf_pairs=(3,), lam_var=(0.0,), lam=(0.0,), rho=(0.5,),
                            link=("tanh",), per_leaf=(False,), max_configs_per_stage=6, max_train_pairs=None,
@@ -61,20 +68,20 @@ def usable_windows(inputs):
     return [w.window for w in from_corrforecast(inputs, validate=False).usable_windows()]
 
 
-def fit_window(inputs, window, out, space="fast"):
+def fit_window(inputs, window, out, space="fast", hmm_inputs=("A",)):
     """Search, select and forecast one window; pickle its ``WindowResult``. Returns the path."""
     t0 = time.time()
     panel = from_corrforecast(inputs, windows=[window])
-    runner = RollingRunner(panel, search_space(space), [window], warm_start=False).run()
+    runner = RollingRunner(panel, search_space(space, hmm_inputs), [window], warm_start=False).run()
     path = window_path(out, window)
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "wb") as f:
-        pickle.dump({"space": space, "result": runner.results[0]}, f)
+        pickle.dump({"space": space, "hmm_inputs": tuple(hmm_inputs), "result": runner.results[0]}, f)
     log.info("window %d: %s in %.0f s -> %s", window, runner.results[0].selected.label(), time.time() - t0, path)
     return path
 
 
-def evaluate(inputs, out, space="fast"):
+def evaluate(inputs, out, space="fast", hmm_inputs=("A",)):
     """Out-of-sample evaluation, once, over every saved window. Writes CSVs and predictions."""
     files = sorted(Path(out).glob("window_*.pkl"))
     if not files:
@@ -83,7 +90,7 @@ def evaluate(inputs, out, space="fast"):
     results = sorted((s["result"] for s in saved), key=lambda r: r.window)
     panel = from_corrforecast(inputs, validate=False)
     validate_inputs(panel)
-    runner = RollingRunner(panel, search_space(space), [r.window for r in results])
+    runner = RollingRunner(panel, search_space(space, hmm_inputs), [r.window for r in results])
     runner.results = results
     rep = runner.evaluate()
     out = Path(out)
@@ -105,7 +112,11 @@ def main():
     a.add_argument("--out", default=str(OUT))
     a.add_argument("--window", type=int, action="append", help="window number (repeatable; default all)")
     a.add_argument("--space", default="fast", choices=["fast", "default", "smoke"])
+    a.add_argument("--hmm-inputs", default="A",
+                   help="comma-separated HMM input sets compared in stage 1, e.g. A,D,Fd "
+                        "(saf.corrlib.regime.inputs.INPUT_SETS, or columns joined by '+'); default A = rc_ew")
     args = a.parse_args()
+    hmm_inputs = tuple(x for x in args.hmm_inputs.split(",") if x)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     if args.command == "windows":
         panel = from_corrforecast(args.inputs, validate=False)
@@ -113,9 +124,9 @@ def main():
             print(w.window, w.train, w.val, w.test, "usable" if w.usable else f"unusable: {w.reason}")
     elif args.command == "fit":
         for k in args.window or usable_windows(args.inputs):
-            fit_window(args.inputs, k, args.out, args.space)
+            fit_window(args.inputs, k, args.out, args.space, hmm_inputs)
     else:
-        rep = evaluate(args.inputs, args.out, args.space)
+        rep = evaluate(args.inputs, args.out, args.space, hmm_inputs)
         print(rep["oos"].to_string(index=False))
 
 
