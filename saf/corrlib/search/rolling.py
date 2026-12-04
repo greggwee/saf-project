@@ -19,7 +19,7 @@ from ..names import ALL_FEATURES
 from ..significance import (clark_west, coefficient_stability, coefficient_tests, diebold_mariano,
                             leaf_equality_test)
 from .grid import GridSearch, SearchResult
-from .space import COMPONENTS, Config, SearchSpace
+from .space import Config, SearchSpace
 
 log = logging.getLogger(__name__)
 
@@ -305,7 +305,7 @@ class RollingRunner:
                          "selected": r.selected.label(), "description": r.selected.describe(),
                          "K": r.regime_summary.get("K", r.selected.n_states),
                          "val_R2": ev.r2, "best_val_R2": best.r2, "har_val_loss": float(r.search.har_loss.mean()),
-                         "components_on": r.selected.complexity, "n_configs": len(r.search.table),
+                         "components_on": r.selected.complexity_of(self.space.components), "n_configs": len(r.search.table),
                          **{k: v for k, v in r.selected.on().items()}})
         return pd.DataFrame(rows)
 
@@ -348,7 +348,7 @@ class RollingRunner:
         per = pd.concat([r.search.ablation for r in self.results], ignore_index=True)
         pooled = []
         y = self.panel.y
-        for comp in COMPONENTS:
+        for comp in self.space.components:
             d = per[per["component"] == comp]
             big = [r.pair_preds[comp][0] for r in self.results if comp in r.pair_preds]
             small = [r.pair_preds[comp][1] for r in self.results if comp in r.pair_preds]

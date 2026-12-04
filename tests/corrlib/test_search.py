@@ -290,3 +290,80 @@ def test_complexity_counts_extra_states():
     assert Config(regime="off").complexity == Config(regime="hmm2").complexity - 1
     with pytest.raises(ValueError):
         Config(regime="hmm1")
+
+
+# ------------------------------------------------------------------ Leg 2 grid (coordinate search)
+def test_leg2_space_grids():
+    from saf.corrlib.search import leg2_space
+    from saf.corrlib.search.space import LAM_GRID, LAM_VAR_GRID, RHO_GRID
+    sp = leg2_space()
+    assert len(sp.lam_var) == len(sp.lam) == 25 and len(sp.rho) == 26
+    assert sp.lam_var == LAM_VAR_GRID and sp.lam == LAM_GRID and sp.rho == RHO_GRID
+    assert sp.lam_var[0] == 0.0 and sp.lam_var[1] == 0.01 and sp.lam_var[-1] == 100.0
+    assert sp.lam[0] == 0.0 and sp.lam[1] == 1e-5 and sp.lam[-1] == 0.1
+    assert sp.rho[0] == 0.0 and sp.rho[1] == 0.04 and sp.rho[-1] == 1.0
+    assert all(np.diff(g).min() > 0 for g in (sp.lam_var, sp.lam, sp.rho))
+    assert all(float(f"{v:.2g}") == v for v in sp.lam_var + sp.lam + sp.rho)      # 2 significant digits
+    assert sp.leg1 == [] and sp.leg1_kinds == () and sp.link == ("tanh",) and sp.psd == (True,)
+    assert sp.max_leaves == (1, 100) and sp.min_leaf_pairs == (500,) and sp.max_train_pairs == 60_000
+    assert sp.regime == ("off", "hmm2") and "leg1" not in sp.components and sp.penalized_splits
+
+
+def _leg2_small(**kw):
+    from saf.corrlib.search import leg2_space
+    base = dict(max_leaves=(1, 4), min_leaf_pairs=(20,), lam_var=(0.0, 1.0), lam=(0.0, 1e-3, 1e-2),
+                rho=(0.0, 0.5, 1.0), max_train_pairs=None, min_pairs_per_pool=3, leg_lam_grid=(0.0, 1e-3),
+                leg_rho_grid=(0.5,), psd=(False,), n_passes=1)
+    base.update(kw)
+    return leg2_space(**base)
+
+
+def test_coordinate_search_stages_and_ablation_without_leg1(small):
+    p, _ = small
+    gs = GridSearch(p, p.windows[0], _leg2_small())
+    res = gs.run()
+    t = res.table
+    assert (t["leg1_kind"] == "off").all()
+    stages = set(t["stage"])
+    assert {"1-hmm", "2-tree", "3-lam-1", "final"} <= stages
+    assert set(t.loc[t["stage"] == "1-hmm", "config"].str.extract(r"regime=(\S+)")[0]) == {"off", "hmm2"}
+    tree_on = t[(t["stage"] == "2-tree") & (t["max_leaves"] > 1)]
+    assert len(tree_on) == 1 and tree_on["lam_var"].iloc[0] == 1.0        # grown at stage1_lam_var
+    assert set(res.ablation["component"]) == {"hmm", "tree", "var", "enet", "per_leaf"}
+    sel = res.selected
+    assert sel.leg1 == "off" and sel.link == "tanh"
+    # the selected configuration is the simplest within one SE among in-space configurations
+    ok = t[t["status"].str.startswith("ok") & (t["link"] == "tanh")]
+    best = ok["r2_rel"].max()
+    within = ok[best - ok["r2_rel"] <= ok["se"]]
+    assert t.loc[t["selected"], "complexity"].iloc[0] == within["complexity"].min()
+
+
+def test_coordinate_search_sweeps_each_penalty_on_its_grid(small):
+    p, _ = small
+    sp = _leg2_small()
+    gs = GridSearch(p, p.windows[0], sp)
+    gs.run()
+    t = gs.table()
+    # a value already evaluated in an earlier stage keeps that stage's label (cache)
+    lam_sweep = t[t["stage"] == "3-lam-1"]
+    assert len(lam_sweep) >= len(sp.lam) - 1 and set(lam_sweep["lam"]) <= set(sp.lam)
+    assert set(t["lam"].dropna()) >= set(sp.lam)
+    var_sweep = t[t["stage"] == "3-lam_var-1"]
+    if len(var_sweep):                                                  # only when the tree is on
+        assert (var_sweep["max_leaves"] > 1).all() and set(var_sweep["lam_var"]) <= set(sp.lam_var)
+        assert len(var_sweep) >= len(sp.lam_var) - 1
+
+
+def test_lam_var_is_irrelevant_without_the_tree():
+    from saf.corrlib.search import switch_off
+    c = Config(max_leaves=4, lam_var=3.0, lam=1e-3, per_leaf=True, psd=True, penalized_splits=True)
+    off = switch_off(c, "tree")
+    assert off.max_leaves == 1 and off.lam_var == 0.0 and not off.per_leaf
+    assert Config(max_leaves=1, lam_var=3.0).leg2_key == Config(max_leaves=1, lam_var=0.0).leg2_key
+    assert not Config(max_leaves=1, lam_var=3.0).on()["var"]
+    # the tree's cache key carries the split rule, never the penalties (fixed during growth)
+    a = Config(max_leaves=4, penalized_splits=True, lam=1e-3)
+    assert a.tree_key == a.with_(lam=1e-2, lam_var=5.0).tree_key != a.with_(penalized_splits=False).tree_key
+    assert Config(max_leaves=1, penalized_splits=True).tree_key == Config(max_leaves=1).tree_key
+    assert c.complexity_of(("hmm", "tree", "var", "enet", "per_leaf")) == 4

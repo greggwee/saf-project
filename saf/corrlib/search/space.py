@@ -3,12 +3,15 @@
 Sets: 1 = HMM, 2.1 = Leg 1 (tree models), 2.2 = Leg 2 (model tree and local
 regressions). Every grid contains the "off" value of every component.
 
-Two search modes share the same ranges:
+Three search modes:
   `mode="grid"`   (the `default` space) every grid point of each stage, then every on/off
                   permutation of the components (full ablation);
   `mode="random"` (the `fast` space) a fixed number of draws per stage from the continuous
                   ranges (log-uniform for scale parameters), then a one-at-a-time ablation
                   of the best configurations.
+  `mode="coordinate"` (the `leg2` space) a staged coordinate search over fixed grids: HMM on/off,
+                  tree on/off, then sweeps of λ_var, λ and ρ one at a time (`n_passes` passes),
+                  per-leaf tuning on/off, then a one-at-a-time ablation of `components`.
 """
 from __future__ import annotations
 
@@ -56,6 +59,7 @@ class Config:
     link: str = "tanh"
     per_leaf: bool = False
     psd: bool = False                       # PSD constraint on the training matrices
+    penalized_splits: bool = False          # tree splits on the penalized objective (grouping/tree.py)
 
     def __post_init__(self):
         if self.leg1 == "off" and not self.leg2:
@@ -77,7 +81,9 @@ class Config:
 
     @property
     def tree_key(self) -> tuple:
-        return (self.regime_key, self.max_leaves, self.min_leaf_pairs if self.max_leaves > 1 else 0)
+        if self.max_leaves <= 1:
+            return (self.regime_key, 1, 0)
+        return (self.regime_key, self.max_leaves, self.min_leaf_pairs) + (("penalized",) if self.penalized_splits else ())
 
     @property
     def leg2_key(self) -> tuple | None:
@@ -108,14 +114,20 @@ class Config:
     @property
     def complexity(self) -> int:
         """Components switched on; each HMM state beyond two counts as one more."""
-        return sum(self.on().values()) + max(self.n_states - 2, 0)
+        return self.complexity_of(COMPONENTS)
+
+    def complexity_of(self, components) -> int:
+        """`complexity` counting only `components` (a search space's own on/off components)."""
+        on = self.on()
+        return sum(on[c] for c in components) + (max(self.n_states - 2, 0) if "hmm" in components else 0)
 
     def leg1_kwargs(self) -> dict:
         return {"kind": self.leg1, **dict(self.leg1_params)}
 
     def leg2_kwargs(self) -> dict:
         return dict(max_leaves=self.max_leaves, min_leaf_pairs=self.min_leaf_pairs, lam_var=self.lam_var,
-                    lam=self.lam, rho=self.rho, link=self.link, per_leaf_penalty=self.per_leaf, psd=self.psd)
+                    lam=self.lam, rho=self.rho, link=self.link, per_leaf_penalty=self.per_leaf, psd=self.psd,
+                    penalized_splits=self.penalized_splits)
 
     def label(self) -> str:
         parts = [f"regime={self.regime}"]
@@ -123,6 +135,7 @@ class Config:
             parts.append(self.leg1 + "(" + ",".join(f"{k}={v}" for k, v in self.leg1_params) + ")")
         if self.leg2:
             parts.append(f"L2[L={self.max_leaves}" + (f",mp={self.min_leaf_pairs}" if self.max_leaves > 1 else "")
+                         + (",pen-splits" if self.penalized_splits and self.max_leaves > 1 else "")
                          + f",var={self.lam_var:g},lam={self.lam:g},rho={self.rho:g},{self.link}"
                          + (",per-leaf" if self.per_leaf else "") + (",psd" if self.psd else "") + "]")
         return " ".join(parts)
@@ -191,7 +204,7 @@ class SearchSpace:
     see DECISIONS.md "Hyperparameter ranges" for why each range is where it is.
     """
 
-    mode: str = "grid"                      # grid | random
+    mode: str = "grid"                      # grid | random | coordinate
     # set 1
     regime: tuple = ("off", "hmm2", "hmm3", "hmm4")
     # set 2.1
@@ -229,10 +242,20 @@ class SearchSpace:
     lasso_benchmark: bool = True            # BLT-style pooled lasso (rho = 1, identity) on the lam grid
     full_grid: bool = False
     seed: int = 0
+    # what the ablation and the "simplest model" rule count (a restricted space drops fixed ones)
+    components: tuple = COMPONENTS
+    # coordinate mode
+    penalized_splits: bool = False          # every tree on the penalized split objective
+    cv_tol: float = 0.0                     # tree size: fewest leaves within (1 + cv_tol) of the best path loss
+    stage1_lam_var: float = 1.0             # λ_var while the tree is grown (step 2), before its sweep
+    n_passes: int = 2                       # sweeps of (λ_var, λ, ρ)
 
     def __post_init__(self):
-        if self.mode not in ("grid", "random"):
-            raise ValueError("mode must be 'grid' or 'random'")
+        if self.mode not in ("grid", "random", "coordinate"):
+            raise ValueError("mode must be 'grid', 'random' or 'coordinate'")
+        unknown = set(self.components) - set(COMPONENTS)
+        if unknown:
+            raise ValueError(f"unknown components {sorted(unknown)}")
         for r in self.regime:
             n_states_of(r)
         if self.ablation is None:
@@ -266,6 +289,31 @@ class SearchSpace:
 def default_space() -> SearchSpace:
     """The spec's default grids (legacy v1 models are not part of it)."""
     return SearchSpace()
+
+
+def log_grid(lo: float, hi: float, n: int = 24, zero: bool = True) -> tuple:
+    """0 (if `zero`) plus `n` log-spaced points from lo to hi, rounded to 2 significant digits."""
+    pts = [_sig(float(x)) for x in np.logspace(np.log10(lo), np.log10(hi), n)]
+    return tuple(dict.fromkeys(([0.0] if zero else []) + pts))
+
+
+#: Leg 2 grids of the restricted search (DECISIONS.md, "Leg 2 grid").
+LAM_VAR_GRID = log_grid(1e-2, 1e2)                         # 25 values
+LAM_GRID = log_grid(1e-5, 1e-1)                            # 25 values
+RHO_GRID = tuple(_sig(0.04 * i) for i in range(26))        # 0, 0.04, ..., 1 (26 values)
+LEG2_COMPONENTS = ("hmm", "tree", "var", "enet", "per_leaf")
+
+
+def leg2_space(**kw) -> SearchSpace:
+    """Leg 2 only: Leg 1 off, tanh link, PSD constraint, 100-leaf ceiling with 500-pair leaves
+    and penalized splits, 60,000 training pairs; searched: HMM, tree and per-leaf tuning on/off and
+    λ_var, λ, ρ on their grids, by a staged coordinate search (grid.py)."""
+    base = dict(mode="coordinate", regime=("off", "hmm2"), leg1=[], leg1_kinds=(), max_leaves=(1, 100),
+                min_leaf_pairs=(500,), lam_var=LAM_VAR_GRID, lam=LAM_GRID, rho=RHO_GRID, link=("tanh",),
+                per_leaf=(False, True), psd=(True,), max_train_pairs=60_000, components=LEG2_COMPONENTS,
+                penalized_splits=True, stage1_lam=1e-3, stage1_rho=0.5, ablation="one_off")
+    base.update(kw)
+    return SearchSpace(**base)
 
 
 def fast_space(**kw) -> SearchSpace:
