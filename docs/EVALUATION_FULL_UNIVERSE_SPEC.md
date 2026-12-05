@@ -230,6 +230,8 @@ python analysis/run_full_universe_evaluation.py \
   --pdf /path/to/full_universe_results.pdf
 ```
 
+By default, the data-loading end date is inferred from the last forecast target month's end. An explicit `--end` can override it when needed; the return history must still cover every target month being evaluated. A fixed shrinkage coefficient can be selected explicitly, but the primary configuration estimates the past-only Ledoit–Wolf coefficient automatically.
+
 Keep the archive and return data outside version control. Use a fresh output folder: the runner refuses to overwrite a previous experiment. The CSV files are the machine-readable results for the report; the PDF is a readable view of those same results.
 
 ### Exact numerical output files
