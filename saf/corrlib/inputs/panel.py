@@ -37,6 +37,7 @@ class Panel:
     feature_names: tuple[str, ...] = ALL_FEATURES
     meta: dict = field(default_factory=dict)
     bench: pd.DataFrame | None = None       # benchmark-only inputs (SC_<k>), rows aligned with X
+    Xd: pd.DataFrame | None = None          # Leg 2's denoised feature set, same rows and columns as X
 
     def __post_init__(self) -> None:
         if self.labels is None:
@@ -72,6 +73,17 @@ class Panel:
     @cached_property
     def has_y(self) -> np.ndarray:
         return np.isfinite(self.yv)
+
+    def features(self, name: str = "raw") -> pd.DataFrame:
+        """The feature matrix of a feature set: "raw" (X) or "denoised" (Xd)."""
+        if name == "raw":
+            return self.X
+        if name == "denoised" and self.Xd is not None:
+            return self.Xd
+        raise KeyError(f"no {name!r} feature set in this panel (build it with data/scripts/build_denoised.py)")
+
+    def has_features(self, name: str) -> bool:
+        return name == "raw" or (name == "denoised" and self.Xd is not None)
 
     def usable_windows(self) -> list[Window]:
         return [w for w in self.windows if w.usable]

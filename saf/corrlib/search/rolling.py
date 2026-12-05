@@ -34,6 +34,7 @@ FAMILIES = {
     "leg1_no_regime": lambda c: c.regime == "off" and c.leg1 != "off" and not c.leg2,
     "hmm_leg1": lambda c: c.regime != "off" and c.leg1 != "off" and not c.leg2,
     "hmm_leg2": lambda c: c.regime != "off" and c.leg1 == "off" and c.leg2,
+    "leg2_denoised": lambda c: c.leg1 == "off" and c.leg2 and c.features == "denoised",
 }
 
 
@@ -100,7 +101,7 @@ class RollingRunner:
         leaf = None
         if cfg.leg2:
             m = gs.leg2(cfg)
-            leaf = pd.Series(m.leaves(p.X[gs.te], p.Z[gs.te], ctx), index=pred.index)
+            leaf = pd.Series(m.leaves(gs._rows("test", cfg.features)[0], p.Z[gs.te], ctx), index=pred.index)
         pair_preds = {c: (gs.forecast(b, "test"), gs.forecast(s, "test")) for c, (b, s) in gs.pairs_.items()}
         # Leg 2 coefficient and leaf-equality tests on the validation months (sample splitting)
         l2cfg = cfg if cfg.leg2 else self._best_leg2(gs)
@@ -108,7 +109,7 @@ class RollingRunner:
         if l2cfg is not None:
             model = gs.leg2(l2cfg)
             ctx2 = gs.context(l2cfg)
-            X, y, Z = gs._rows("val")
+            X, y, Z = gs._rows("val", l2cfg.features)
             coef = coefficient_tests(model, X, y, Z, ctx2, ALL_FEATURES, window=w.window)
             for s in range(ctx2.n_states):
                 r = leaf_equality_test(model, X, y, Z, ctx2, s)
@@ -162,8 +163,9 @@ class RollingRunner:
             parts.append(TreeLeg(**cfg.leg1_kwargs(), max_train_pairs=self.space.max_train_pairs)
                          .fit(X, y, Z, ctx).predict(Xt, Zt, ctx))
         if cfg.leg2:
+            Xf = p.features(cfg.features)
             parts.append(LocalLinearTree(**cfg.leg2_kwargs(), max_train_pairs=self.space.max_train_pairs)
-                         .fit(X, y, Z, ctx).predict(Xt, Zt, ctx))
+                         .fit(Xf[rows], y, Z, ctx).predict(Xf[gs.te], Zt, ctx))
         return project_predictions(sum(parts) / len(parts))
 
     # ---------------------------------------------------------------- out of sample, once

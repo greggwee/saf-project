@@ -95,6 +95,8 @@ def switch_off(cfg: Config, comp: str) -> Config | None:
         return cfg.with_(per_leaf=False)
     if comp == "psd":
         return cfg.with_(psd=False)
+    if comp == "denoised":
+        return cfg.with_(features="raw")
     if comp == "leg1":
         return cfg.with_(leg1="off", leg1_params=()) if cfg.leg2 else None
     if comp == "leg2":
@@ -114,7 +116,8 @@ def hyperparameters(c: Config) -> dict:
             "max_leaves": c.max_leaves if l2 else nan, "min_leaf_pairs": c.min_leaf_pairs if tree else nan,
             "lam_var": c.lam_var if tree else nan, "lam": c.lam if l2 else nan,
             "rho": c.rho if l2 and c.lam > 0 else nan, "link": c.link if l2 else None,
-            "per_leaf": c.per_leaf if tree else None, "psd": c.psd if l2 else None}
+            "per_leaf": c.per_leaf if tree else None, "psd": c.psd if l2 else None,
+            "features": c.features if l2 else None}
 
 
 class GridSearch:
@@ -181,10 +184,11 @@ class GridSearch:
         b = self.panel.bench
         return None if b is None else b[{"train": self.tr, "val": self.va, "test": self.te}[block]]
 
-    def _rows(self, block):
+    def _rows(self, block, features: str = "raw"):
+        """(X, y, Z) of a block's rows; X is the raw features or Leg 2's alternative set."""
         m = {"train": self.tr, "val": self.va, "test": self.te}[block]
         p = self.panel
-        return p.X[m], p.y[m], p.Z[m]
+        return p.features(features)[m], p.y[m], p.Z[m]
 
     def leg1(self, cfg: Config) -> TreeLeg:
         k = cfg.leg1_key
@@ -198,7 +202,7 @@ class GridSearch:
         k = cfg.leg2_key
         if k in self._leg2:
             return self._leg2[k]
-        X, y, Z = self._rows("train")
+        X, y, Z = self._rows("train", cfg.features)
         sp = self.space
         budget = None
         if cfg.per_leaf:
@@ -237,7 +241,7 @@ class GridSearch:
             if cfg.leg1 != "off":
                 parts.append(self.leg1(cfg).predict(X, Z, ctx))
             if cfg.leg2:
-                parts.append(self.leg2(cfg).predict(X, Z, ctx))
+                parts.append(self.leg2(cfg).predict(self._rows(block, cfg.features)[0], Z, ctx))
             self._raw[k] = (sum(parts) / len(parts)).rename("pred")
         return self._raw[k]
 
@@ -424,6 +428,16 @@ class GridSearch:
         best_hmm = (self._best(s1, lambda c: c.regime != "off" and not self.context(c).fallback)
                     or self._best(s1, lambda c: c.regime != "off"))
         hmm_on = dict(regime=best_hmm.regime) if best_hmm is not None else None
+        # 1b: Leg 2's feature set (raw or denoised), when the panel has the alternative set
+        alts = [f for f in sp.features if f != "raw" and self.panel.has_features(f)]
+        if alts:
+            s1b = [cur] + [cur.with_(features=f) for f in alts]
+            for c in s1b:
+                self.evaluate(c, "1b-features")
+            cur = self._best(s1b) or cur
+        elif len(sp.features) > 1:
+            log.info("window %d: no %s features in the panel, Leg 2 uses raw features",
+                     self.window.window, "/".join(f for f in sp.features if f != "raw"))
         if sp.lasso_benchmark:
             for c in self._lasso_benchmark():
                 self.evaluate(c, "bench-lasso")

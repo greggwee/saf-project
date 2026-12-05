@@ -80,6 +80,9 @@ MODELS = {
                  "validation); a month is forecast by the model of its regime"),
     "hmm_leg2": ("HMM + Leg 2",
                  "best local linear model tree fitted separately within each HMM regime"),
+    "leg2_denoised": ("Leg 2, denoised features",
+                      "best local linear model tree fitted on the 25 features rebuilt from BMN-denoised daily "
+                      "covariances (Bollerslev, Meddahi and Nyawa, 2019); same rows and target as the raw models"),
     "LW": ("LW shrinkage",
            "this month's $k$-day realized correlation shrunk toward its cross-sectional mean, "
            "$(1-\\delta)\\hat\\rho^{(k)}+\\delta\\bar\\rho^{(k)}$, with $k$ and $\\delta$ tuned on validation"),
