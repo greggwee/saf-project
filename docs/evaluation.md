@@ -1,5 +1,25 @@
 # Four evaluations connected to corrlib
 
+The current full-archive workflow is described in
+[EVALUATION_FULL_UNIVERSE_SPEC.md](EVALUATION_FULL_UNIVERSE_SPEC.md). It uses
+every security in each monthly forecast archive, native CRSP/FF sources,
+Ledoit-Wolf shrinkage and PCA benchmarks, and explicit short-history and
+corporate-settlement handling. The older examples below remain reproducible.
+
+```sh
+python analysis/run_full_universe_evaluation.py \
+  --predictions data/evaluation/corrlib_15min_v31_predictions \
+  --crsp-dir data/evaluation/shared_crsp \
+  --ff-monthly data/evaluation/shared_ff/ff_factors_monthly.parquet \
+  --out artifacts/full_universe_fresh_run \
+  --pdf artifacts/full_universe_fresh_run/report.pdf
+```
+
+This evaluates the supplied archive's universe conditionally. In particular,
+SVB and Signature disappear from its March 2023 forecasts before their failures;
+the archive is not an independently certified PIT S&P 500 replication. Selection
+audit tables describe these discrepancies without screening the allocations.
+
 The shared library is `saf/evaluation`. The full specification is
 [evaluation_handoff.md](evaluation_handoff.md), with each section's high-level
 process, inputs, outputs, calculation steps, assumptions and scaling work.
