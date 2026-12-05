@@ -123,8 +123,8 @@ def _root_gain(F, z, S, months, pairs, w, pen, link="identity", **kw):
     seen = {}
     orig = t._refresh
 
-    def spy(leaves):
-        orig(leaves)
+    def spy(targets, leaves):
+        orig(targets, leaves)
         if leaves == [0]:
             seen["best"] = t.nodes_[0].best
     t._refresh = spy
@@ -148,7 +148,7 @@ def test_lasso_children_are_sparse():
                   link="identity", prune=False)
     seen = {}
     orig = t._refresh
-    t._refresh = lambda leaves: (orig(leaves), seen.setdefault("b", t.nodes_[0].best))
+    t._refresh = lambda targets, leaves: (orig(targets, leaves), seen.setdefault("b", t.nodes_[0].best))
     t.fit(F, z, S, months, pairs, w, y=z)
     _, j, k, th_l, th_r = seen["b"]
     assert (th_l[1:] == 0).any() and (th_r[1:] == 0).any()
@@ -268,3 +268,38 @@ def test_path_sizes_and_report():
     rep = t.report()
     assert rep["leaves"] == t.n_leaves == 4 == rep["path_best_k"] and rep["grown_leaves"] == t.grown_leaves_
     assert rep["split_rule"] == "penalized" and rep["path_k"].split()[0] == "1"
+
+
+def _grow(F, z, S, months, pairs, w, **kw):
+    t = ModelTree(min_leaf_pairs=5, min_leaf_months=5, link="identity", prune=False, **kw)
+    calls = [0]
+    orig = t._best_penalized
+
+    def spy(*a):
+        calls[0] += 1
+        return orig(*a)
+    t._best_penalized = spy
+    return t.fit(F, z, S, months, pairs, w, y=z), calls[0]
+
+
+def test_lower_min_rel_gain_grows_larger_trees():
+    F, z, S, months, pairs, w, _ = _data()
+    pen = Penalty(0.01, 1e-4, 0.0)
+    sizes = [_grow(F, z, S, months, pairs, w, max_leaves=40, penalty=pen, min_rel_gain=g)[0].grown_leaves_
+             for g in (1e-2, 1e-4, 1e-7)]
+    assert sizes == sorted(sizes) and sizes[-1] > sizes[0]
+
+
+def test_refresh_schedule_cuts_rescoring_and_keeps_the_first_splits():
+    F, z, S, months, pairs, w, _ = _data()
+    pen = Penalty(0.01, 1e-4, 0.0)
+    kw = dict(max_leaves=30, penalty=pen, min_rel_gain=1e-7)
+    exact, n_exact = _grow(F, z, S, months, pairs, w, refresh_growth=1.0, **kw)
+    lazy, n_lazy = _grow(F, z, S, months, pairs, w, refresh_growth=1.5, **kw)
+    assert n_lazy < 0.6 * n_exact
+    assert exact.splits()[:2] == lazy.splits()[:2]                   # full refreshes while L is small
+    # λ_var = 0: nothing is stale, the schedule changes nothing
+    a, _ = _grow(F, z, S, months, pairs, w, max_leaves=20, penalty=Penalty(0.0, 1e-4, 0.0), min_rel_gain=1e-7)
+    b, _ = _grow(F, z, S, months, pairs, w, max_leaves=20, penalty=Penalty(0.0, 1e-4, 0.0), min_rel_gain=1e-7,
+                 refresh_growth=2.0)
+    assert a.splits() == b.splits()

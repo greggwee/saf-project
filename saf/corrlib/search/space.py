@@ -258,6 +258,8 @@ class SearchSpace:
     split_lam_var: tuple = (0.0, 1e-3, 3e-3, 1e-2, 3e-2, 1e-1)  # λ_var grid of the tree growth (step 2), DECISIONS 47
     n_passes: int = 2                       # sweeps of (λ_var, λ, ρ)
     max_path_evals: int | None = None       # penalized trees: subtree sizes scored on the path (None: all)
+    min_rel_gain: float = 1e-4              # tree growth: a split must gain this share of its node's loss
+    refresh_growth: float = 1.0             # penalized trees, λ_var > 0: full re-scoring when L grows ×this
 
     def __post_init__(self):
         if self.mode not in ("grid", "random", "coordinate"):
@@ -320,7 +322,8 @@ def leg2_space(**kw) -> SearchSpace:
     base = dict(mode="coordinate", regime=("off", "hmm2"), leg1=[], leg1_kinds=(), max_leaves=(1, 100, 500),
                 min_leaf_pairs=(500,), lam_var=LAM_VAR_GRID, lam=LAM_GRID, rho=RHO_GRID, link=("tanh",),
                 per_leaf=(False, True), psd=(True,), max_train_pairs=60_000, components=LEG2_COMPONENTS,
-                penalized_splits=True, stage1_lam=1e-3, stage1_rho=0.5, ablation="one_off", max_path_evals=60)
+                penalized_splits=True, stage1_lam=1e-3, stage1_rho=0.5, ablation="one_off", max_path_evals=60,
+                min_rel_gain=1e-7, refresh_growth=1.1)
     base.update(kw)
     return SearchSpace(**base)
 
