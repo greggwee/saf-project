@@ -67,6 +67,93 @@ def _cap_matrix(sd, cap):
     return cap * np.tile(inverse, (len(sd), 1)) - np.diag(inverse)
 
 
+def _capped_diversification(corr, sd, cap, unrestricted):
+    """Solve homogeneous capital caps with a full-universe gap certificate.
+
+    Optimize on a numerical working set, then solve the first-order linear
+    minimization oracle over EVERY supplied asset. Add entering assets from that
+    oracle until its global convex objective-gap bound meets the original 2e-7
+    acceptance threshold. This is a column-generation acceleration, not stock
+    screening: assets outside the current working set remain eligible at every
+    certification step. No covariance or capital constraints are approximated.
+    """
+    n = len(sd)
+    constraints = _cap_matrix(sd, cap)
+    support = np.flatnonzero(unrestricted > 1e-12)
+    # One extra name beyond the minimum permits a strictly feasible capital
+    # start when possible, avoiding an artificial equality-only capped face.
+    minimum = min(n, int(np.ceil(1 / cap)) + 1)
+    if len(support) < minimum:
+        support = np.union1d(support, np.argsort(unrestricted)[-minimum:])
+    z, iterations = np.zeros(n), 0
+    for round_number in range(1, n + 1):
+        small_corr = corr[np.ix_(support, support)]
+        small_constraints = constraints[np.ix_(support, support)]
+        initial = sd[support] / sd[support].sum() if round_number == 1 else z[support]
+        result = minimize(
+            lambda x, a=small_corr: float(x @ _product(a, x)),
+            initial,
+            jac=lambda x, a=small_corr: 2 * _product(a, x),
+            method="SLSQP",
+            bounds=[(0, 1)] * len(support),
+            constraints=[
+                {
+                    "type": "eq",
+                    "fun": lambda x: x.sum() - 1,
+                    "jac": lambda x: np.ones(len(x)),
+                },
+                {
+                    "type": "ineq",
+                    "fun": lambda x, a=small_constraints: _product(a, x),
+                    "jac": lambda x, a=small_constraints: a,
+                },
+            ],
+            options={"ftol": 1e-14, "maxiter": 2500},
+        )
+        if not result.success:
+            raise RuntimeError(
+                f"Capped diversification working-set solve failed: {result.message}"
+            )
+        iterations += result.nit
+        z = np.zeros(n)
+        z[support] = result.x
+        if abs(float(z.sum()) - 1) > 1e-9:
+            raise RuntimeError("Capped diversification lost full investment.")
+        _capital(z, sd, cap)
+        gradient = 2 * _product(corr, z)
+        linear = linprog(
+            gradient,
+            A_ub=-constraints,
+            b_ub=np.zeros(n),
+            A_eq=np.ones((1, n)),
+            b_eq=np.ones(1),
+            bounds=(0, None),
+            method="highs",
+        )
+        if not linear.success:
+            raise RuntimeError(
+                "Capped diversification's full-universe gap oracle failed."
+            )
+        gap = max(0.0, float(gradient @ z - linear.fun))
+        if gap <= 2e-7:
+            return z, {
+                "normalized_kkt_gap": gap,
+                "objective_gap_bound": gap,
+                "iterations": iterations,
+                "working_set_rounds": round_number,
+                "final_working_set_size": len(support),
+                "full_universe_lp_variables": n,
+            }
+        entering = np.setdiff1d(np.flatnonzero(linear.x > 1e-12), support)
+        if not len(entering):
+            raise RuntimeError(
+                "Capped diversification could not certify its restricted optimum: "
+                f"global gap {gap}, no new entering assets."
+            )
+        support = np.union1d(support, entering)
+    raise RuntimeError("Capped diversification exhausted its expanding working sets.")
+
+
 def solve_universe_maxdiv(
     covariance: np.ndarray,
     max_weight: float = 0.25,
@@ -79,9 +166,10 @@ def solve_universe_maxdiv(
     homogeneous linear constraints z_i/sd_i <= cap*sum(z/sd). First solve the
     unrestricted simplex QP. If the recovered capital weights meet the cap,
     its global optimality certificate also certifies the constrained optimum.
-    Otherwise solve the actual constrained QP, and require a global Frank-Wolfe
-    gap calculated by an independent linear-programming oracle. A cap is never
-    applied by clipping/renormalizing an otherwise optimal portfolio.
+    Otherwise solve the actual constrained QP on expanding numerical working
+    sets, requiring a global Frank-Wolfe gap from a full-universe independent
+    linear-programming oracle. A cap is never applied by clipping/renormalizing
+    an otherwise optimal portfolio.
     """
     started = perf_counter()
     cov, sd, corr, eig = _inputs(covariance, max_weight)
@@ -106,54 +194,9 @@ def solve_universe_maxdiv(
             }
             solver = "certified_transformed_simplex_qp"
         else:
-            constraints = _cap_matrix(sd, max_weight)
-            result = minimize(
-                lambda x: float(x @ _product(corr, x)),
-                sd / sd.sum(),
-                jac=lambda x: 2 * _product(corr, x),
-                method="SLSQP",
-                bounds=[(0, 1)] * n,
-                constraints=[
-                    {
-                        "type": "eq",
-                        "fun": lambda x: x.sum() - 1,
-                        "jac": lambda x: np.ones(n),
-                    },
-                    {
-                        "type": "ineq",
-                        "fun": lambda x: _product(constraints, x),
-                        "jac": lambda x: constraints,
-                    },
-                ],
-                options={"ftol": 1e-14, "maxiter": 2500},
-            )
-            if not result.success:
-                raise RuntimeError(f"Capped diversification failed: {result.message}")
-            z = result.x
-            gradient = 2 * _product(corr, z)
-            linear = linprog(
-                gradient,
-                A_ub=-constraints,
-                b_ub=np.zeros(n),
-                A_eq=np.ones((1, n)),
-                b_eq=np.ones(1),
-                bounds=(0, None),
-                method="highs",
-            )
-            if not linear.success:
-                raise RuntimeError("Capped diversification's global gap oracle failed.")
-            gap = max(0.0, float(gradient @ z - linear.fun))
-            if gap > 2e-7 or abs(float(z.sum()) - 1) > 1e-9:
-                raise RuntimeError(
-                    f"Capped diversification failed its global objective gap: {gap}."
-                )
+            z, certificate = _capped_diversification(corr, sd, max_weight, z)
             weights = _capital(z, sd, max_weight)
-            certificate = {
-                "normalized_kkt_gap": gap,
-                "objective_gap_bound": gap,
-                "iterations": result.nit,
-            }
-            solver = "homogeneous_cap_qp_with_lp_gap"
+            solver = "homogeneous_cap_working_set_qp_with_full_lp_gap"
     variance = float(weights @ _product(cov, weights))
     if variance <= 0:
         raise ValueError("Diversification ratio requires positive portfolio variance.")

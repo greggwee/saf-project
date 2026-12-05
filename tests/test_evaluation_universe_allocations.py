@@ -1,9 +1,12 @@
 """Economic optima, actual capital caps and full-size risk-allocation certificates."""
 
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 from scipy.optimize import minimize
 
+import saf.evaluation.universe_allocations as allocation_module
 from saf.evaluation.universe_allocations import (
     solve_universe_erc,
     solve_universe_maxdiv,
@@ -143,6 +146,71 @@ def test_capped_nearly_hedged_budget_uses_kkt_when_objective_rounds():
     assert info["cap_binding"]
     assert info["normalized_kkt_gap"] < 2e-7
     assert weights.max() <= cap + 1e-9
+
+
+def _sparse_cap_case(n):
+    rng = np.random.default_rng(9801)
+    factors = rng.normal(0.8, 0.5, (n - 1, min(24, n - 1)))
+    with np.errstate(divide="ignore", over="ignore", invalid="ignore"):
+        block = factors @ factors.T + np.eye(n - 1) * 1e-4
+    block /= np.sqrt(np.outer(np.diag(block), np.diag(block)))
+    corr = np.eye(n)
+    corr[1:, 1:] = block
+    sd = np.linspace(0.6, 1.6, n)
+    sd[0] = 0.3
+    return corr * np.outer(sd, sd)
+
+
+def test_capped_working_set_matches_independent_full_capital_problem():
+    cov = _sparse_cap_case(14)
+    sd = np.sqrt(np.diag(cov))
+    reference = minimize(
+        lambda w: np.sqrt(w @ cov @ w) / (w @ sd),
+        np.full(14, 1 / 14),
+        method="SLSQP",
+        bounds=[(0, 0.25)] * 14,
+        constraints={"type": "eq", "fun": lambda w: w.sum() - 1},
+        options={"ftol": 1e-13, "maxiter": 1500},
+    )
+    assert reference.success
+    weights, info = solve_universe_maxdiv(cov, return_diagnostics=True)
+    assert "working_set" in info["solver"]
+    assert info["cap_binding"]
+    assert info["full_universe_lp_variables"] == 14
+    np.testing.assert_allclose(weights, reference.x, atol=3e-6)
+    before = cov.copy()
+    for scale in [1e-10, 1e10]:
+        np.testing.assert_allclose(
+            solve_universe_maxdiv(cov * scale), weights, atol=3e-6
+        )
+    permutation = np.random.default_rng(77).permutation(14)
+    permuted = solve_universe_maxdiv(cov[np.ix_(permutation, permutation)])
+    np.testing.assert_allclose(permuted, weights[permutation], atol=3e-6)
+    np.testing.assert_array_equal(cov, before)
+
+
+def test_capped_working_set_full500_certificate_adds_eligible_assets():
+    # The uncapped solution has sparse support but violates the actual capital
+    # cap. Full-universe LP pricing must admit additional assets before success.
+    cov = _sparse_cap_case(500)
+    weights, info = solve_universe_maxdiv(cov, return_diagnostics=True)
+    assert len(weights) == 500
+    assert info["full_universe_lp_variables"] == 500
+    assert info["working_set_rounds"] > 1
+    assert info["final_working_set_size"] < 50
+    assert info["objective_gap_bound"] <= 2e-7
+    assert weights.min() >= 0
+    assert weights.max() <= 0.25 + 1e-9
+    assert weights.sum() == pytest.approx(1, abs=1e-12)
+
+
+def test_capped_working_set_rejects_stalled_optimizer_without_spinning(monkeypatch):
+    def stalled(function, initial, **kwargs):
+        return SimpleNamespace(success=True, x=initial.copy(), nit=1)
+
+    monkeypatch.setattr(allocation_module, "minimize", stalled)
+    with pytest.raises(RuntimeError, match="no new entering assets"):
+        solve_universe_maxdiv(_sparse_cap_case(14))
 
 
 @pytest.mark.parametrize("solver", SOLVERS)
