@@ -36,6 +36,7 @@ class Panel:
     sort_col: str = SORT_COL
     feature_names: tuple[str, ...] = ALL_FEATURES
     meta: dict = field(default_factory=dict)
+    bench: pd.DataFrame | None = None       # benchmark-only inputs (SC_<k>), rows aligned with X
 
     def __post_init__(self) -> None:
         if self.labels is None:

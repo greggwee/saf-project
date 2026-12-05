@@ -5,6 +5,7 @@ Reads, never computes:
   features/columns.json                  column manifest (optional; defaults below)
   features/market_daily.parquet          daily HMM input M
   features/labels.parquet                label intervals per target month
+  features/sample_corr/year=<Y>/         optional SC_<k> sample correlations (benchmark inputs only)
   forecasts/splits.json                  rolling windows (optional; built here if absent)
 """
 from __future__ import annotations
@@ -42,6 +43,20 @@ def read_pairs(features_dir: Path, columns: list[str]) -> pd.DataFrame:
     df = dset.to_table(columns=cols).to_pandas()
     df["month"] = pd.to_datetime(df["month"]).astype("datetime64[ns]")
     return df
+
+
+def read_bench(features_dir: Path, idx: pd.MultiIndex) -> pd.DataFrame | None:
+    """SC_<k> columns of `features/sample_corr/` (data/scripts/build_sample_corr.py) aligned to the
+    panel rows, or None if the folder is absent. Benchmark inputs, never model features."""
+    d = features_dir / "sample_corr"
+    if not d.exists():
+        return None
+    df = ds.dataset(d, format="parquet", partitioning="hive").to_table().to_pandas()
+    df = df.drop(columns=[c for c in ("year",) if c in df.columns])
+    df["month"] = pd.to_datetime(df["month"]).astype("datetime64[ns]")
+    df = df.set_index(pd.MultiIndex.from_arrays([df.pop("month"), df.pop("i").astype(np.int64),
+                                                 df.pop("j").astype(np.int64)], names=["t", "i", "j"]))
+    return df.astype(np.float64).reindex(idx)
 
 
 def windows_from_splits(splits: dict) -> tuple[list[Window], RollingConfig]:
@@ -90,6 +105,11 @@ def from_corrforecast(run_dir, windows: list[int] | None = None, validate: bool 
     M = pd.read_parquet(fdir / "market_daily.parquet")
     M["date"] = pd.to_datetime(M["date"]).astype("datetime64[ns]")   # pandas 2.x keeps parquet's unit
     M = M.set_index("date").sort_index()
+    extra = fdir / "regime_daily.parquet"                  # optional candidate HMM inputs (saf.regime_features)
+    if extra.exists():
+        E = pd.read_parquet(extra)
+        E["date"] = pd.to_datetime(E["date"]).astype("datetime64[ns]")
+        M = M.join(E.set_index("date").drop(columns=[c for c in E.columns if c in M.columns]), how="left")
     labels = pd.read_parquet(fdir / "labels.parquet")
     labels["target_month"] = pd.PeriodIndex(pd.to_datetime(labels["target_month"]), freq="M")
     for c in ("label_start", "label_end"):
@@ -110,9 +130,11 @@ def from_corrforecast(run_dir, windows: list[int] | None = None, validate: bool 
         from dataclasses import replace
         wins = [w if w.window in windows else replace(w, usable=False, reason="not selected")
                 for w in wins]
-    panel = Panel(X=X, y=y, Z=Z, M=M[[c for c in cols.get("market_daily", MARKET_DAILY_COLS)
-                                     if c in M.columns]],
-                  windows=wins, labels=labels, caps=caps, config=cfg)
+    keep = list(cols.get("market_daily", MARKET_DAILY_COLS))
+    if extra.exists():
+        keep += [c for c in E.columns if c != "date" and c not in keep]
+    panel = Panel(X=X, y=y, Z=Z, M=M[[c for c in keep if c in M.columns]],
+                  windows=wins, labels=labels, caps=caps, config=cfg, bench=read_bench(fdir, idx))
     test_months = np.concatenate([w.months("test") for w in wins if w.usable]) if any(w.usable for w in wins)         else np.array([], np.int64)
     panel.meta["n_test_rows_nan_target"] = int(np.isin(nan_target_months, test_months).sum())
     if validate:

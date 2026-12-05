@@ -1,7 +1,8 @@
 """Grid search in one window: fit on train, score on validation, ablate, select (SPEC search/).
 
 Stages (default):
-  1    HMM (set 1): regime ∈ {off, hmm2, hmm3, …} (the number of states K), with Leg 2 at
+  1    HMM (set 1): regime ∈ {off, hmm2, hmm3, …, hmmK:<input set>} (the number of states K
+       and the HMM's input columns, regime/inputs.py), with Leg 2 at
        max_leaves = 1 and mid-range penalties; off is always evaluated.
   bench  BLT-style pooled lasso (no regime, one leaf, identity link, ρ = 1) over the λ grid.
   2.1  Leg 1 (set 2.1) with the best HMM.
@@ -10,8 +11,18 @@ Stages (default):
   final  `ablation="permutations"` (grid mode): every on/off permutation of the components,
        with each "on" component at its tuned value; `ablation="one_off"` (random mode): the
        best configurations with each component switched off in turn.
-Then the selection rule: the simplest configuration (fewest components on) within one HAC
-standard error of the best validation R²_rel. Grid mode evaluates every grid point of a
+`mode="coordinate"` (the `leg2` space) replaces 2.1–2.2 by a staged coordinate search:
+  1    HMM on/off (λ = `stage1_lam`, ρ = `stage1_rho`, one leaf);
+  2    tree on/off; with penalized splits, one tree per (max leaves, λ_var of growth in
+       `space.split_lam_var`), the leaf fit starting at the same λ_var. The chosen tree's partition
+       is reused by every later configuration (penalties are fixed during growth);
+  3    sweeps of λ_var (tree on only), then λ, then ρ (λ > 0 only), each over its whole grid with
+       the others at the current best, repeated `n_passes` times;
+  4    per-leaf tuning on/off (tree on only);
+  final  one-at-a-time ablation of `space.components`.
+Then the selection rule: the simplest configuration (fewest of `space.components` on) within one
+HAC standard error of the best validation R²_rel, among configurations inside the space (the
+lasso benchmark is reported but not selectable when its link or PSD setting is outside it). Grid mode evaluates every grid point of a
 stage; random mode draws `space.n_random[stage]` points from the continuous ranges.
 `full_grid=True` evaluates the joint grid instead.
 Caches: regime fits and contexts per regime; tree partitions per (regime, tree
@@ -34,10 +45,11 @@ from ..inputs.panel import Panel
 from ..inputs.windows import Window
 from ..models.har import HARModel
 from ..models.local_linear import LocalLinearTree
+from ..models.shrinkage import LWShrinkage
 from ..models.tree_leg import TreeLeg
 from ..regime.context import regime_context
 from ..significance.forecast import clark_west, loss_se
-from .space import COMPONENTS, Config, SearchSpace
+from .space import Config, SearchSpace
 
 log = logging.getLogger(__name__)
 
@@ -51,6 +63,8 @@ class Evaluated:
     loss: pd.Series | None = None          # monthly validation Frobenius loss
     pred: pd.Series | None = None          # projected validation predictions
     seconds: float = 0.0
+    r2_lw: float = float("nan")            # validation R² relative to the LW-shrinkage benchmark
+    leaves: str = ""                       # Leg 2 leaves kept per state, e.g. "37/1"
 
 
 @dataclass
@@ -63,6 +77,7 @@ class SearchResult:
     evaluated: dict = field(repr=False, default_factory=dict)
     har_loss: pd.Series | None = None
     per_leaf_status: list = field(default_factory=list)
+    trees: list = field(default_factory=list)      # one row per grown tree and state (size diagnostics)
 
 
 def switch_off(cfg: Config, comp: str) -> Config | None:
@@ -70,7 +85,7 @@ def switch_off(cfg: Config, comp: str) -> Config | None:
     if comp == "hmm":
         return cfg.with_(regime="off")
     if comp == "tree":
-        return cfg.with_(max_leaves=1, lam_var=0.0, per_leaf=False)
+        return cfg.with_(max_leaves=1, lam_var=0.0, per_leaf=False, split_lam_var=None)
     if comp == "var":
         return cfg.with_(lam_var=0.0)
     if comp == "enet":
@@ -100,7 +115,8 @@ def hyperparameters(c: Config) -> dict:
             "max_leaves": c.max_leaves if l2 else nan, "min_leaf_pairs": c.min_leaf_pairs if tree else nan,
             "lam_var": c.lam_var if tree else nan, "lam": c.lam if l2 else nan,
             "rho": c.rho if l2 and c.lam > 0 else nan, "link": c.link if l2 else None,
-            "per_leaf": c.per_leaf if tree else None, "psd": c.psd if l2 else None}
+            "per_leaf": c.per_leaf if tree else None, "psd": c.psd if l2 else None,
+            "split_lam_var": c.growth_lam_var if tree and c.penalized_splits else nan}
 
 
 class GridSearch:
@@ -126,10 +142,17 @@ class GridSearch:
         self.leg2_seconds = 0.0
         self.per_leaf_seconds = 0.0
         self.per_leaf_status: list = []
+        self.trees: list = []
         har = HARModel(p.har_cols).fit(p.X[self.tr], p.y[self.tr])      # train only during validation
         self.har_val = project_predictions(har.predict(p.X[self.va]))
         self.y_val = p.y[self.va]
         self.har_loss = monthly_loss(self.har_val, self.y_val)
+        # second benchmark: LW-style shrinkage, (k, δ) tuned on these validation months
+        self.lw = LWShrinkage().tune(p.X[self.va], self.y_val, self.bench("val"))
+        self.lw_val = project_predictions(self.lw.predict(p.X[self.va], self.bench("val")))
+        self.lw_loss = monthly_loss(self.lw_val, self.y_val)
+        log.info("window %d: %s, validation R2 vs HAR %.4f", window.window, self.lw.label(),
+                 1.0 - self.lw_loss.sum() / self.har_loss.sum())
 
     # ---------------------------------------------------------------- caches
     def context(self, cfg: Config):
@@ -148,6 +171,17 @@ class GridSearch:
         """All fallbacks of this window in one string (None if no regime fell back)."""
         fb = self.regime_fallbacks
         return "; ".join(fb.values()) if fb else None
+
+    def hmm_context(self, regime: str | None = None):
+        """Context of `regime` if it ran, else of the first HMM regime that ran (None if only off ran)."""
+        if regime in self._ctx and regime != "off":
+            return self._ctx[regime]
+        return next((c for k, c in self._ctx.items() if k != "off"), None)
+
+    def bench(self, block):
+        """Benchmark-only inputs (SC_<k>) of a block's rows, or None."""
+        b = self.panel.bench
+        return None if b is None else b[{"train": self.tr, "val": self.va, "test": self.te}[block]]
 
     def _rows(self, block):
         m = {"train": self.tr, "val": self.va, "test": self.te}[block]
@@ -171,7 +205,9 @@ class GridSearch:
         budget = None
         if cfg.per_leaf:
             budget = max(sp.per_leaf_budget_frac * self.leg2_seconds - self.per_leaf_seconds, 0.0)
-        model = LocalLinearTree(**cfg.leg2_kwargs(), per_leaf_budget_s=budget,
+        model = LocalLinearTree(**cfg.leg2_kwargs(), per_leaf_budget_s=budget, cv_tol=sp.cv_tol,
+                                max_path_evals=sp.max_path_evals, min_rel_gain=sp.min_rel_gain,
+                                refresh_growth=sp.refresh_growth,
                                 lam_grid=sp.leg_lam_grid or sp.lam, rho_grid=sp.leg_rho_grid or sp.rho,
                                 max_train_pairs=sp.max_train_pairs, min_pairs_per_pool=sp.min_pairs_per_pool,
                                 seed=sp.seed)
@@ -184,6 +220,10 @@ class GridSearch:
             self.per_leaf_status.append((cfg.label(), model.per_leaf_status_))
         else:
             self.leg2_seconds += dt
+        if cfg.max_leaves > 1 and cfg.tree_key not in self._partitions:
+            for rep in model.tree_report_:
+                self.trees.append({"window": self.window.window, "regime": cfg.regime, "config": cfg.label(),
+                                   "seconds": dt, **rep})
         self._partitions.setdefault(cfg.tree_key, model.partition_)
         if model.convex:
             self.thetas_out[k] = model.theta_
@@ -221,6 +261,9 @@ class GridSearch:
         if cfg.regime != "off" and ctx.fallback:
             status = f"ok ({cfg.regime} fell back to {ctx.effective})"
         ev = Evaluated(cfg, stage, status, float(r2), loss, pred)
+        ev.r2_lw = float(1.0 - loss.sum() / self.lw_loss.sum())
+        if cfg.leg2:
+            ev.leaves = "/".join(str(r["leaves"]) for r in self.leg2(cfg).tree_report_)
         ev.seconds = time.perf_counter() - t0
         self.evaluated[cfg.key] = ev
         if self.verbose:
@@ -266,11 +309,11 @@ class GridSearch:
             final = cfgs
         else:
             final = self._staged()
-        best_ev = max((e for e in self.evaluated.values() if e.status.startswith("ok")), key=lambda e: e.r2)
+        best_ev = max(self._selectable(), key=lambda e: e.r2)
         selected = self._select(best_ev)
         ablation = self.ablation(final, selected)
         return SearchResult(self.window.window, self.table(selected), selected, best_ev.config, ablation,
-                            self.evaluated, self.har_loss, self.per_leaf_status)
+                            self.evaluated, self.har_loss, self.per_leaf_status, self.trees)
 
     def _hmm_grid(self, base: Config) -> list[Config]:
         return [base.with_(regime=r) for r in dict.fromkeys(("off", *self.space.regime))]
@@ -325,6 +368,8 @@ class GridSearch:
 
     def _staged(self) -> list[Config]:
         sp = self.space
+        if sp.mode == "coordinate":
+            return self._coordinate()
         base = Config(leg2=True, max_leaves=1, lam=sp.stage1_lam, rho=sp.stage1_rho, link="tanh")
         # 1: HMM, the number of states K
         s1 = self._hmm_grid(base)                          # off is always kept
@@ -332,7 +377,8 @@ class GridSearch:
             self.evaluate(c, "1-hmm")
         best_any = self._best(s1)
         hmm = dict(regime=best_any.regime)
-        best_hmm = self._best(s1, lambda c: c.regime != "off")
+        best_hmm = (self._best(s1, lambda c: c.regime != "off" and not self.context(c).fallback)
+                    or self._best(s1, lambda c: c.regime != "off"))   # prefer a regime that kept its K
         hmm_on = dict(regime=best_hmm.regime) if best_hmm is not None else None
         # benchmark: BLT-style pooled lasso
         if sp.lasso_benchmark:
@@ -367,6 +413,50 @@ class GridSearch:
             self.evaluate(c, "final")
         return [e.config for e in self.evaluated.values()]
 
+    def _coordinate(self) -> list[Config]:
+        """Staged coordinate search (module doc, `mode="coordinate"`). Returns every configuration
+        evaluated, for the ablation."""
+        sp = self.space
+        base = Config(leg2=True, max_leaves=1, min_leaf_pairs=sp.min_leaf_pairs[0], lam=sp.stage1_lam,
+                      rho=sp.stage1_rho, link=sp.link[0], psd=bool(sp.psd[0]), penalized_splits=sp.penalized_splits)
+        # 1: HMM on/off (and the number of states / input sets the space lists)
+        s1 = self._hmm_grid(base)
+        for c in s1:
+            self.evaluate(c, "1-hmm")
+        cur = self._best(s1) or base
+        best_hmm = (self._best(s1, lambda c: c.regime != "off" and not self.context(c).fallback)
+                    or self._best(s1, lambda c: c.regime != "off"))
+        hmm_on = dict(regime=best_hmm.regime) if best_hmm is not None else None
+        if sp.lasso_benchmark:
+            for c in self._lasso_benchmark():
+                self.evaluate(c, "bench-lasso")
+        # 2: tree on/off
+        trees = [cur.with_(max_leaves=1, lam_var=0.0)]
+        grow = sp.split_lam_var if sp.penalized_splits else (None,)
+        trees += [cur.with_(max_leaves=int(L), min_leaf_pairs=int(mp), lam_var=float(v or 0.0),
+                            split_lam_var=None if v is None else float(v))
+                  for L in sp.max_leaves if L > 1 for mp in sp.min_leaf_pairs for v in grow]
+        for c in trees:
+            self.evaluate(c, "2-tree")
+        cur = self._best(trees) or cur
+        # 3: sweeps of λ_var, λ, ρ
+        for it in range(1, sp.n_passes + 1):
+            for name, grid in (("lam_var", sp.lam_var), ("lam", sp.lam), ("rho", sp.rho)):
+                if (name == "lam_var" and cur.max_leaves <= 1) or (name == "rho" and cur.lam == 0):
+                    continue
+                cands = [cur.with_(**{name: float(v)}) for v in grid]
+                for c in cands:
+                    self.evaluate(c, f"3-{name}-{it}")
+                cur = self._best(cands + [cur]) or cur
+        # 4: per-leaf tuning on/off
+        if cur.max_leaves > 1 and True in sp.per_leaf:
+            pl = cur.with_(per_leaf=True)
+            self.evaluate(pl, "4-per-leaf")
+            cur = self._best([cur, pl]) or cur
+        for c in self._one_off(cur, None, hmm_on):
+            self.evaluate(c, "final")
+        return [e.config for e in self.evaluated.values()]
+
     def _one_off(self, best_l2: Config, best_l1: Config | None, hmm_on: dict | None) -> list[Config]:
         """Random-mode ablation: the best Leg 2, the best Leg 1, both legs averaged, each with
         and without the HMM, and every one of them with each component switched off in turn."""
@@ -377,7 +467,7 @@ class GridSearch:
             cands += [c.with_(**hmm_on) for c in cands if c.regime == "off"]
         out = list(cands)
         for c in cands:
-            for comp in COMPONENTS:
+            for comp in self.space.components:
                 if c.on()[comp]:
                     small = switch_off(c, comp)
                     if small is not None:
@@ -442,21 +532,32 @@ class GridSearch:
         T = len(self.har_loss)
         return T * loss_se(ev.loss, best.loss) / float(self.har_loss.sum())
 
+    def _in_space(self, c: Config) -> bool:
+        """Whether a configuration's fixed settings are in the space (link, PSD, Leg 1)."""
+        sp = self.space
+        return ((not c.leg2 or (c.link in sp.link and c.psd in sp.psd))
+                and (c.leg1 == "off" or "leg1" in sp.components))
+
+    def _selectable(self) -> list[Evaluated]:
+        return [e for e in self.evaluated.values() if e.status.startswith("ok") and self._in_space(e.config)]
+
     def _select(self, best: Evaluated) -> Config:
-        ok = [e for e in self.evaluated.values() if e.status.startswith("ok")]
-        within = [e for e in ok if best.r2 - e.r2 <= self.se_r2(e, best)]
-        pick = min(within, key=lambda e: (e.config.complexity, -e.r2))
+        within = [e for e in self._selectable() if best.r2 - e.r2 <= self.se_r2(e, best)]
+        comps = self.space.components
+        pick = min(within, key=lambda e: (e.config.complexity_of(comps), -e.r2))
         return pick.config
 
     def table(self, selected: Config | None = None) -> pd.DataFrame:
-        best = max((e for e in self.evaluated.values() if e.status.startswith("ok")), key=lambda e: e.r2)
+        best = max(self._selectable(), key=lambda e: e.r2)
         rows = []
         for e in self.evaluated.values():
             c = e.config
             rows.append({"window": self.window.window, "stage": e.stage, "config": c.label(),
                          "description": c.describe(), "status": e.status,
-                         "r2_rel": e.r2, "se": self.se_r2(e, best) if e.status.startswith("ok") else np.nan,
-                         "complexity": c.complexity, "selected": c == selected, "seconds": e.seconds,
+                         "r2_rel": e.r2, "r2_rel_lw": e.r2_lw, "se": self.se_r2(e, best) if e.status.startswith("ok") else np.nan,
+                         "leaves": e.leaves, "complexity": c.complexity_of(self.space.components),
+                         "selected": c == selected,
+                         "seconds": e.seconds,
                          **hyperparameters(c), **{f"on_{k}": v for k, v in c.on().items()}})
         return pd.DataFrame(rows)
 
@@ -467,7 +568,7 @@ class GridSearch:
         ok = [self.evaluated[c.key] for c in final if c.key in self.evaluated
               and self.evaluated[c.key].status.startswith("ok")]
         pairs = {}
-        for comp in COMPONENTS:
+        for comp in self.space.components:
             on = sorted((e for e in ok if e.config.on()[comp]), key=lambda e: -e.r2)
             for e in on:                     # best "on" configuration that can be switched off
                 small = switch_off(e.config, comp)
@@ -483,7 +584,7 @@ class GridSearch:
               and self.evaluated[c.key].status.startswith("ok")]
         pairs = self.ablation_pairs(final)
         rows = []
-        for comp in COMPONENTS:
+        for comp in self.space.components:
             on = [e for e in ok if e.config.on()[comp]]
             off = [e for e in ok if not e.config.on()[comp]]
             r = {"window": self.window.window, "component": comp,

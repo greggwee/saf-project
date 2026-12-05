@@ -7,6 +7,10 @@ under P(λ; θ) (cross-leaf variance + per-leaf elastic net), optionally subject
 PSD constraint on every training month's predicted correlation matrix (`psd=True`,
 augmented Lagrangian, `penalty.psd`). x̃ are the 25 features standardised with
 train-window moments shared by every state.
+`penalized_splits=True`: the tree's split search optimises the same penalized objective on the
+correlation scale (IRLS surrogate for tanh, `grouping/tree.py`) and its size is picked on the
+nested path of subtrees by the inner-fold loss of `fit_leaves` (no PSD there), the fewest leaves
+within `cv_tol` of the best. Default: ridge on Fisher-z and bottom-up pruning.
 Per-leaf (λ_l, ρ_l) are tuned in one coordinate pass on the inner walk-forward
 folds (HMM refitted per fold), within a time budget; leaves not reached keep
 the shared values.
@@ -22,7 +26,7 @@ import pandas as pd
 
 from ..grouping import ModelTree, Partition, SingleLeaf, build_split_vars, split_var_names
 from ..names import CLIP
-from ..penalty import Penalty
+from ..penalty import Penalty, theta_bar
 from ..penalty.psd import PSDConstraint, psd_months
 from ..regime.context import RegimeContext
 from ..sampling import subsample_pairs
@@ -53,7 +57,9 @@ class LocalLinearTree:
                  chunk_months: int = 12, seed: int = 0, max_iter: int = 100, prune: bool = True,
                  min_rel_gain: float = 1e-4, split_on: str = "features", psd: bool = False,
                  psd_max_assets: int | None = 150, psd_eps: float = 1e-6, psd_mu: float = 10.0,
-                 psd_outer: int = 10, psd_tol: float = 1e-4):
+                 psd_outer: int = 10, psd_tol: float = 1e-4, penalized_splits: bool = False,
+                 cv_tol: float = 0.0, enet_shortlist: int = 5, max_path_evals: int | None = None,
+                 split_lam_var: float | None = None, refresh_growth: float = 1.0):
         if split_on not in SPLIT_ON:
             raise ValueError(f"split_on must be one of {SPLIT_ON}")
         self.max_leaves, self.min_leaf_pairs, self.min_leaf_months = max_leaves, min_leaf_pairs, min_leaf_months
@@ -66,6 +72,15 @@ class LocalLinearTree:
         self.prune, self.min_rel_gain = prune, min_rel_gain      # prune=False forces growth (tests)
         self.split_on, self.psd, self.psd_max_assets, self.psd_eps = split_on, psd, psd_max_assets, psd_eps
         self.psd_mu, self.psd_outer, self.psd_tol = psd_mu, psd_outer, psd_tol
+        self.penalized_splits, self.cv_tol, self.enet_shortlist = penalized_splits, cv_tol, enet_shortlist
+        self.max_path_evals = max_path_evals
+        self.split_lam_var = split_lam_var      # λ_var of the split search (None: lam_var)
+        self.refresh_growth = refresh_growth
+
+    @property
+    def growth_lam_var(self) -> float:
+        """λ_var of the penalized split search and of the size scorer (`split_lam_var`, else lam_var)."""
+        return self.lam_var if self.split_lam_var is None else self.split_lam_var
 
     @property
     def convex(self) -> bool:
@@ -102,7 +117,9 @@ class LocalLinearTree:
         self.per_leaf_status_ = []
         self.psd_report_ = []
         deadline = None if self.per_leaf_budget_s is None else t0 + self.per_leaf_budget_s
+        self.tree_report_ = []
         for s in range(ctx.n_states):
+            t_state = time.perf_counter()
             ws = W[:, s]
             fw = [fc.weights(origin, target, s) for fc in ctx.folds]
             if partition is not None:
@@ -111,13 +128,31 @@ class LocalLinearTree:
                 use = ws > 0
                 for wf, wc in fw:
                     use |= (wf > 0) | (wc > 0)
-                tree = ModelTree(self.max_leaves, self.min_leaf_pairs, self.min_leaf_months,
-                                 self.split_alpha, self.n_bins, self.min_rel_gain, self.prune).fit(
-                    F[use], zt[use], S[use], target[use], pairs[use], ws[use],
-                    [(wf[use], wc[use]) for wf, wc in fw])
+                fwu = [(wf[use], wc[use]) for wf, wc in fw]
+                if self.penalized_splits:
+                    tree = ModelTree(self.max_leaves, self.min_leaf_pairs, self.min_leaf_months,
+                                     self.split_alpha, self.n_bins, self.min_rel_gain, self.prune,
+                                     penalty=Penalty(self.growth_lam_var, self.lam, self.rho), link=self.link,
+                                     enet_shortlist=self.enet_shortlist, cv_tol=self.cv_tol,
+                                     max_path_evals=self.max_path_evals,
+                                     refresh_growth=self.refresh_growth).fit(
+                        F[use], zt[use], S[use], target[use], pairs[use], ws[use], fwu, y=yv[use],
+                        scorer=self._path_scorer(F[use], yv[use], pairs[use], fwu, s))
+                else:
+                    tree = ModelTree(self.max_leaves, self.min_leaf_pairs, self.min_leaf_months,
+                                     self.split_alpha, self.n_bins, self.min_rel_gain, self.prune).fit(
+                        F[use], zt[use], S[use], target[use], pairs[use], ws[use], fwu)
             else:
                 tree = SingleLeaf()
             trees.append(tree)
+            rep = {"state": s, **tree.report(), "reused": partition is not None}
+            self.tree_report_.append(rep)
+            if self.max_leaves > 1 and partition is None:
+                t_grow = time.perf_counter() - t_state
+                log.info("tree state %d (%s, max %d leaves): grown %d, kept %d%s in %.0f s", s, rep["split_rule"],
+                         self.max_leaves, rep["grown_leaves"], rep["leaves"],
+                         f"; path best k {rep['path_best_k']}, loss k=1 {rep['path_loss_1']:.6g}, "
+                         f"min {rep['path_loss_min']:.6g}" if "path_best_k" in rep else "", t_grow)
             L = tree.n_leaves
             leaf_all = tree.apply(S)
             rows = ws > 0
@@ -149,6 +184,40 @@ class LocalLinearTree:
         self.partition_ = Partition(trees, self.split_names_)
         self.fit_seconds_ = time.perf_counter() - t0
         return self
+
+    def _path_scorer(self, F, y, pairs, fw, seed_offset: int = 0):
+        """scorer(leaf, k) for `ModelTree._prune_by_scorer`: Σ over inner folds of the check-row
+        squared error Σ wc (y − f(Fθ))² of `fit_leaves` refitted on the fold's fitting rows with
+        the shared penalty at the growth λ_var and the true link (no PSD). Rows are subsampled by pair as in the final
+        fit (`max_train_pairs`, strata = the k leaves). Only fold weights are read, never later data."""
+        def scorer(leaf, k):
+            keep = np.ones(len(y), bool)
+            if self.max_train_pairs:
+                keep = subsample_pairs(pairs, leaf, self.max_train_pairs, self.min_pairs_per_pool,
+                                       self.seed + seed_offset)
+            tot = 0.0
+            for wf, wc in fw:
+                fit, chk = keep & (wf > 0), keep & (wc > 0)
+                if not fit.any() or not chk.any():
+                    continue
+                theta = self._fold_theta(F[fit], y[fit], leaf[fit], k, wf[fit])
+                u = (F[chk] * theta[leaf[chk]]).sum(1)
+                pred = np.clip(_f(u, self.link)[0], -CLIP, CLIP)
+                tot += float(wc[chk] @ (y[chk] - pred) ** 2)
+            return tot
+        return scorer
+
+    def _fold_theta(self, F, y, leaf, k, w) -> np.ndarray:
+        """θ (k, p) of `fit_leaves` on one fold's fitting rows. A leaf without fitting rows in the
+        fold (a feature split can leave a leaf empty in an early fold) gets the size-weighted θ̄ of
+        the others instead of an unidentified solution."""
+        present = np.flatnonzero(np.bincount(leaf, minlength=k) > 0)
+        remap = np.full(k, -1); remap[present] = np.arange(len(present))
+        th, prob = fit_leaves(F, y, remap[leaf], len(present), Penalty(self.growth_lam_var, self.lam, self.rho),
+                              self.link, w=w, max_iter=self.max_iter)
+        out = np.repeat(theta_bar(th, prob.n_l)[None], k, axis=0)
+        out[present] = th
+        return out
 
     def _fold_data(self, F, y, leaf, L, fw):
         """Per inner fold: sorted fitting data and checking rows (built once per state)."""

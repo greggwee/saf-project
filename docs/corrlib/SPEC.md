@@ -1,10 +1,11 @@
-# Correlation forecasting library — build spec (v3.1)
+# Correlation forecasting library — build spec (v3.2)
 
-Dec 2, 2026.
+Dec 5, 2026.
 
 - v1: the original spec. Its implementation is `corrlib.zip`, the same code as the `Anthony_Model_training` branch of `greggwee/saf-project`.
 - v2: the whiteboard brainstorm (two legs per regime, tanh link, cross-leaf variance penalty, ablation, significance tests).
-- v3.1 (this version): the number of HMM states K is a hyperparameter chosen on validation; the Leg 2 model tree splits the feature space (not the stock characteristics); Leg 2 training is subject to the PSD constraint (augmented Lagrangian, next to the existing penalties); hyperparameter ranges reviewed on the first full run, with grid search (`default`) and random search (`fast`) over the same ranges; result tables define every row and column. Decisions 35–41 in `DECISIONS.md`.
+- v3.2 (this version): the HMM can read other daily input sets (`regime="hmmK:<set>"`), with per-window diagnostics before any search; Leg 2's tree can split on the same penalized objective as the leaf fit (penalized CART, size chosen on the nested path of subtrees); a Leg 2-only search space (`leg2`) with fixed settings, 25-value penalty grids and a staged coordinate search; a second benchmark, LW-style shrinkage of a rolling k-day sample correlation, so every model gets an R²_rel against HAR and against LW; tree-size logging and a 500-leaf ceiling. Decisions 16a and 42–45 in `DECISIONS.md`.
+- v3.1: the number of HMM states K is a hyperparameter chosen on validation; the Leg 2 model tree splits the feature space (not the stock characteristics); Leg 2 training is subject to the PSD constraint (augmented Lagrangian, next to the existing penalties); hyperparameter ranges reviewed on the first full run, with grid search (`default`) and random search (`fast`) over the same ranges; result tables define every row and column. Decisions 35–41 in `DECISIONS.md`.
 - v3: consistency with the feature pipeline on the `feature/correlation-forecasting-pipeline` branch (package `corrforecast`). The model now runs on its monthly pair panel, uses a rolling scheme of 4 years train, 1 year validation and 6 months test, and fits the HMM in the train window and tunes it on validation.
 
 What the model code must change is listed in [Changes from v1](#changes-from-v1). What the feature pipeline must change is listed in [Consistency with the feature pipeline](#consistency-with-the-feature-pipeline).
@@ -30,7 +31,7 @@ The design rests on three assumptions. Each one is tested through ablation (see 
 
 1. **Regimes exist.** The market moves between a small number of discrete states.
 2. **Within a regime, the joint distribution of assets is stable, or at least more stationary than it is unconditionally.** So a model fitted within a state generalizes better than one fitted across states.
-3. **An HMM describes the regime process.** The states follow a Markov chain, with Gaussian emissions observed through the daily average realized correlation ρ̄_d (the RC_dᵈ on the whiteboard). That one series is assumed to be enough to identify the regime. The number of states K is not assumed: it is a hyperparameter chosen on validation (K = 1 is "no regimes").
+3. **An HMM describes the regime process.** The states follow a Markov chain, with Gaussian emissions observed through the daily average realized correlation ρ̄_d (the RC_dᵈ on the whiteboard), alone by default or with a few other daily market series (an input set, see HMM usage). The default assumes ρ̄_d alone identifies the regime; the input sets test that assumption. The number of states K is not assumed: it is a hyperparameter chosen on validation (K = 1 is "no regimes").
 
 Within a regime, a single global regression gives no flexibility for a P(x, Y) that is a mixture of several distributions. The answer is local models: a tree partitions the regime's feature space, and each leaf gets its own regression. The local coefficient vectors should not differ much from each other, and the penalty enforces that.
 
@@ -120,7 +121,7 @@ MUST, and consistent with `corrforecast.models.rolling`, which is extended from 
 
 ## HMM usage
 
-The HMM has one job: label every month with a market state, using no future information. Each regime then gets its own models. The design is deliberately simple: one input, K states (K tuned on validation), and the state on the forecast day.
+The HMM has one job: label every month with a market state, using no future information. Each regime then gets its own models. The design is deliberately simple: one input by default (other input sets are options), K states (K tuned on validation), and the state on the forecast day.
 
 **Diagrams:** [HMM Regime Pipeline](https://claude.ai/artifact/6NPdEgFGV2Hdo6BYAps1C8) (source `hmm_pipeline.html` in this folder) draws the data flow, one rolling window, and how months become time clusters.
 
@@ -141,12 +142,18 @@ correlation            (μ, σ per state; P)      (frozen parameters)          s
 \Pr(s_{d+1} = j \mid s_d = i) = P_{ij}, \quad P \in \mathbb{R}^{K\times K}
 ```
 
+With an input set of k ≥ 2 columns the emission is multivariate, on the transformed and standardised observation o_d (see Input sets):
+
+```latex
+o_d \mid s_d = s \sim \mathcal{N}_k(m_s, \Sigma_s), \qquad m_{0,1} < \dots < m_{K-1,1}\ \text{(the first column orders the states)}
+```
+
 | Item | Specification |
 | --- | --- |
-| Input | ρ̄_d = `rc_ew` from `features/market_daily.parquet`: the average realized correlation across all stock pairs on trading day d, ρ̄_d = 2/(n(n−1)) Σ_{i<j} ρ_{ij,d}. Raw values; no transform. |
+| Input | Default (set A): ρ̄_d = `rc_ew` from `features/market_daily.parquet`: the average realized correlation across all stock pairs on trading day d, ρ̄_d = 2/(n(n−1)) Σ_{i<j} ρ_{ij,d}. Raw values; no transform. Other input sets: `regime="hmmK:<set>"` (see Input sets). |
 | States | K ∈ {2, 3, 4} (`regime="hmmK"`), a hyperparameter chosen on validation; labelled after fitting so that μ_0 < … < μ_{K−1}. `regime="off"` is K = 1. |
-| Parameters | K means, K standard deviations, the K × K transition matrix (K = 2: μ_0, μ_1, σ_0, σ_1, p_00, p_11). |
-| Fitting | `hmmlearn.GaussianHMM(n_components=K, covariance_type="diag", n_iter=200, tol=1e-4, random_state=0)` (maximum likelihood by EM) on the window's train days: from the first day of the first train origin month to the last day of the last train target month. Fitted once per window and K, then frozen. |
+| Parameters | K means, K standard deviations, the K × K transition matrix (K = 2: μ_0, μ_1, σ_0, σ_1, p_00, p_11). With k inputs: K mean vectors and K full covariance matrices; BIC counts K(k + k(k+1)/2) + K(K − 1) + (K − 1) parameters (K(k + 1) + … for k = 1). |
+| Fitting | `hmmlearn.GaussianHMM(n_components=K, covariance_type="diag"` (one input) or `"full"` (an input set)`, n_iter=200, tol=1e-4, random_state=0)` (maximum likelihood by EM) on the window's train days: from the first day of the first train origin month to the last day of the last train target month. Fitted once per window and K, then frozen. |
 | Filter | Forward filter, hand-written, run once per window, continuously from the first train day to the last test day, with the frozen parameters. It MUST equal hmmlearn's forward pass. Forward-backward (`predict_proba`) and Viterbi (`predict`) are forbidden, because both use later days. |
 | Month label | ŝ_t = argmax_s π_{d(t)}(s), read on d(t), the last trading day of origin month t (K = 2: stress if π_{d(t)}(1) > 0.5). `p_stress` = π_{d(t)}(K − 1). |
 | No-regime baseline | `regime="off"`: no HMM, every month in one cluster. Compared on validation with every `hmmK`. |
@@ -166,6 +173,35 @@ If ρ̄_d is missing on a day, only the prediction step applies: π_d = π_{d−
 - **Daily, not monthly.** A window has 48 train months but about 1,000 trading days, so the parameters are well estimated even for K = 4, and the filter notices a switch within days.
 - **Raw daily values, not a rolling average.** The HMM assumes days are independent given the state. A rolling average breaks that assumption: the HMM would read the smoothing as regime persistence and every switch would come late. The noise in single days is handled by P, which makes states persistent.
 
+### Input sets (v3.2)
+
+The default uses one series. To test whether the regimes are identified better with more information, `regime="hmmK:<set>"` fits the same K-state HMM on a set of daily columns of `M` (`regime/inputs.py`; DECISIONS 16a). The sets are:
+
+| Set | Columns |
+| --- | --- |
+| A (default, `hmmK`) | `rc_ew` |
+| B | `rc_ew`, `rv_ew` |
+| C | `rc_ew`, `rc_vw`, `rc_disp` |
+| D | `rc_ew`, `rc_disp`, `rv_ew` |
+| Dd | D + `dvix_5` |
+| E | `rc_ew`, `rc_vw`, `rc_disp`, `rv_ew` |
+| F | `rc_ew`, `pc2_5_share`, `mkt_vol_21` |
+| Fd | F + `dvix_5` |
+| G | F + `rho_res_63` |
+
+or any columns joined by "+" (`hmm2:rc_ew+rv_ew`). `rc_vw`, `rc_disp`, `rv_ew` come from `market_daily.parquet`; the others from the optional `features/regime_daily.parquet` (`saf.regime_features`, all causal): PCA shares of the 21-session correlation spectrum, 63-session correlations of daily returns before and after the Fama–French factors, market and style factor volatility, and 5- and 21-session VIX log changes (the VIX level is deliberately excluded).
+
+Transform. With one column the observation is the raw value (the original model). With k ≥ 2 columns, correlation-type columns (`rc_ew`, `rc_vw`, `rho_63`, `rho_res_63`) are Fisher-transformed, z = atanh(clip(x, ±(1 − 1e-6))), so their emissions are closer to Gaussian; then every column is standardised with the mean and standard deviation of the **fitting days only**, stored with the model and re-applied by the filter:
+
+```latex
+o_{d,c} = \frac{g_c(x_{d,c}) - \hat m_c}{\hat s_c}, \qquad \hat m_c, \hat s_c \text{ from the fitting days }[d_0, d_1],
+\qquad g_c = \operatorname{atanh}\ \text{(correlation columns) or identity}
+```
+
+so a later day never changes an earlier probability. The first column of a set orders the states, so every set starts with a column that rises in stress (`rc_ew`). The filter, month states, 12-month rule and inner-fold refits are unchanged; a state that falls back keeps the input set (`hmm3:D` → `hmm2:D` → `off`). `analysis/run_corrlib.py --hmm-inputs A,D,Fd` expands every K of the search space over the sets (`inputs.expand_regimes`), and stage 1 compares them on validation; the best HMM regime that kept its K is the one switched "on" in the ablation.
+
+**Diagnostics before the search** (`regime/diagnostics.py`, `analysis/hmm_diagnostics.py`, `make hmm-diagnostics`). Per window and regime, the HMM is fitted exactly as in the pipeline and summarised by: state separation, the smallest adjacent gap of the ordering column's state means in pooled state standard deviations, min_s |m_{s+1} − m_s| / √((σ_s² + σ_{s+1}²)/2); the share of fitting days whose largest filtered probability is below 0.8; expected durations 1/(1 − P_ss) in trading days; train months per state and whether the 12-month rule would drop a state; BIC per observation; and, given a 0/1 stress indicator (a column above its fitting-day q-quantile, so causal), the agreement of the top state with it and the correlation of its probability with it. These are read before an expensive search: v3.1 showed overlapping states (separation ≈ 2 sd), durations shorter than a month and falls back in every window.
+
 ### Why the state on the forecast day
 
 The models use monthly rows (features at month-end t, label = month t + 1), so each month needs one label, known at month-end.
@@ -184,7 +220,7 @@ Known cost: after a short stress spike at month-end, the next month is labelled 
 2. **Join.** It is joined to the pair panel on t, so all pairs of a month share its state.
 3. **Clusters.** For s ∈ {0, …, K − 1}, the training set of state s is the pair rows of the train months with ŝ_t = s: D_s = {(x_ijt, z_ijt, y_ijt) : t a train month, ŝ_t = s}. Every train row is in exactly one cluster.
 4. **Fit.** Each state's Leg 1 and Leg 2 are fitted on its own cluster, unweighted. Feature standardisation uses one set of train moments for the whole window.
-5. **Size check.** Each cluster needs at least 12 train months. If a state of `hmmK` has fewer, the window refits with K − 1 states, down to `regime="off"`, and the report says so ("hmm3 -> hmm2: …").
+5. **Size check.** Each cluster needs at least 12 train months. If a state of `hmmK` (or `hmmK:<set>`) has fewer, the window refits with K − 1 states and the same inputs, down to `regime="off"`, and the report says so ("hmm3 -> hmm2: …").
 6. **Forecast.** A validation or test row of month t uses its state's model: ŷ_ijt = f_{ŝ_t}(x_ijt, z_ijt), then clipping and the PSD projection.
 
 Train months are labelled with the same filtered probabilities that are used at forecast time, never smoothed ones, so the state models are trained on regimes as noisy as the ones they face out of sample. Labels depend only on ρ̄ up to d(t), never on y (Leakage rule 3). The state is not a feature in X or Z.
@@ -202,7 +238,7 @@ The prior favours calm because states persist (p_00 = 0.99). A moderately high d
 
 ### Tuning and inner folds
 
-- The HMM choice tuned on validation is `regime` ∈ {`off`, `hmm2`, `hmm3`, `hmm4`}, i.e. the number of states K (K = 1 is off): does splitting months into regimes improve the forecast, and into how many? It is chosen by downstream validation R²_rel; the selection rule counts each state beyond two as one more component, so a larger K must beat a smaller one by more than one standard error. The Clark–West test of on against off is in the ablation table.
+- The HMM choice tuned on validation is `regime` ∈ {`off`, `hmm2`, `hmm3`, `hmm4`}, i.e. the number of states K (K = 1 is off), optionally crossed with input sets (`hmmK:<set>`): does splitting months into regimes improve the forecast, and into how many? It is chosen by downstream validation R²_rel; the selection rule counts each state beyond two as one more component, so a larger K must beat a smaller one by more than one standard error. The Clark–West test of on against off is in the ablation table.
 - Inner folds (model-tree splits, per-leaf penalties) refit the HMM on each inner fold's fitting days, so an inner check never uses an HMM that has seen its checking months.
 - One small in-sample effect remains: train months are labelled with parameters fitted on the whole train window, including later train days. This never reaches validation or test, and is standard practice.
 
@@ -210,7 +246,7 @@ The prior favours calm because states persist (p_00 = 0.99). A moderately high d
 
 - **Forecasted month mix:** label month t by argmax of (1/21) Σ_{k=1}^{21} π_{d(t)}Pᵏ instead of π_{d(t)}, to handle short spikes.
 - **Soft memberships:** weight each month into both states by its probability and blend the forecasts.
-- **More inputs:** adding correlation dispersion and realized volatility (K is now tuned).
+- **Input sets, remaining ideas** (the sets themselves are built, see Input sets): a trailing z-score of drifting inputs (`pc2_5_share`, the level of `rc_ew`), averaging the last 5–10 days of the month instead of reading one day, several EM restarts for 4+ inputs, Winsorising `dvix_5` at the fitting-day 1st/99th percentiles.
 - **Expanding-window fit:** fit the HMM on all days up to the train cut-off, for more regime switches and stable absolute levels.
 - **Hysteresis:** keep last month's label unless the new state's probability exceeds a threshold such as 0.6.
 
@@ -221,15 +257,18 @@ corrforecast stage 2 (not built here): pair panel X, y, Z; daily M; monthly wind
   │
   ▼  for each rolling window (train 48 m → validation 12 m → test 6 m, step 6 m):
   │   ┌──── grid search: steps 1–5 per configuration, fitted on train, scored on validation ────┐
-  │   1. Regime HMM        fit K-state HMM on daily ρ̄ in the train window (K tuned) → forward filter → ŝ_t at each month-end
+  │   0. Benchmarks        HAR (OLS on RC_d,w,m, fitted on train); LW shrinkage ((k, δ) tuned on validation)
+  │   1. Regime HMM        fit K-state HMM on daily ρ̄ (or an input set) in the train window (K tuned)
+  │                        → forward filter → ŝ_t at each month-end
   │   2. Per state, two legs:
   │        Leg 1 tree fit      GBT / RF fitted within the state
-  │        Leg 2 local linear  CART model tree on the features x (leaf-regression loss) → tanh-link
+  │        Leg 2 local linear  CART model tree on the features x (ridge on Fisher-z, or the penalized
+  │                            local objective with the size picked on the nested path) → tanh-link
   │                            regression per leaf, with the penalty P(λ; θ), subject to
   │                            Ŷ_t ⪰ εI on the training months (augmented Lagrangian)
   │      Each month uses its assigned state's model (ŝ_t = argmax π_d(t))
   │   3. Assembly           clip, mirror, nearest correlation matrix (PSD)
-  │   4. Evaluate           relative R² vs HAR on the validation months
+  │   4. Evaluate           relative R² vs HAR (selection) and vs LW (reported) on the validation months
   │   5. Significance       Clark–West for ablation pairs; coefficient and leaf-equality
   │                         tests on the validation months (Leg 2)
   │   └──────────────────────────────────────────────────────────────────────────────────────────┘
@@ -237,7 +276,8 @@ corrforecast stage 2 (not built here): pair panel X, y, Z; daily M; monthly wind
   │   7. Forecast the test block once with the selected, train-fitted configuration
   ▼
 8. Out-of-sample evaluation, once, on the 138 concatenated test months:
-   R²_OOS (EW and VW) vs HAR; Diebold–Mariano; BLT's cross-stock DM; reports
+   R²_OOS (EW and VW) vs HAR and vs LW, for the selected model, the BLT lasso replication and the
+   restricted families; Diebold–Mariano; BLT's cross-stock DM; reports (trees.csv, lw_benchmark.csv, …)
 ```
 
 ## Modules
@@ -247,27 +287,27 @@ Nine packages under `corrlib/`; each has one responsibility and a sklearn-style 
 | Package | Main classes / functions | Responsibility |
 | --- | --- | --- |
 | `inputs/` | `from_corrforecast`, `validate_inputs`, `Window` | Loads `corrforecast` artifacts (no feature building); checks index alignment, i < j, no duplicates, window ordering and lengths |
-| `regime/` | `RegimeModel`, `forward_filter`, `month_table` | K-state HMM on daily ρ̄; filtered probabilities; month-end states; `regime="off"` is the no-regime case |
-| `grouping/` | `ModelTree`, `Partition` | CART partition of the feature space within each regime, chosen by leaf-regression loss |
-| `models/` | `HARModel`, `TreeLeg` (GBT / RF), `LocalLinearTree` | Benchmark and the two legs |
+| `regime/` | `RegimeModel`, `forward_filter`, `month_table`, `inputs`, `diagnostics` | K-state HMM on daily ρ̄ or an input set; filtered probabilities; month-end states; `regime="off"` is the no-regime case; per-window diagnostics of input sets |
+| `grouping/` | `ModelTree`, `Partition`, `penalized_fit` | CART partition of the feature space within each regime, chosen by leaf-regression loss (ridge on Fisher-z, or the penalized local objective) |
+| `models/` | `HARModel`, `LWShrinkage`, `TreeLeg` (GBT / RF), `LocalLinearTree` | The two benchmarks and the two legs |
 | `penalty/` | `Penalty`, `cross_leaf_variance`, `PSDConstraint` | P(λ; θ): cross-leaf variance plus per-leaf elastic net; the PSD constraint's augmented-Lagrangian term |
 | `assembly/` | `to_matrix`, `nearest_correlation` | Pair predictions to valid n×n correlation matrices |
-| `evaluation/` | `frobenius_loss`, `relative_r2`, `report`, `write_corrforecast_predictions` | Metrics against HAR; per-regime, per-leaf, per-window breakdowns; predictions written in `corrforecast`'s format |
+| `evaluation/` | `frobenius_loss`, `relative_r2`, `report`, `write_corrforecast_predictions` | Metrics against HAR and LW; per-regime, per-leaf, per-window breakdowns; predictions written in `corrforecast`'s format |
 | `significance/` | `diebold_mariano`, `clark_west`, `coefficient_tests`, `leaf_equality_test` | Statistical tests on validation and out-of-sample performance and on coefficients |
-| `search/` | `GridSearch`, `SearchResult`, `ablation_table`, `RollingRunner` | Grid per window over HMM, Leg 1 and Leg 2 hyperparameters, with caching and ablation; loop over windows |
+| `search/` | `GridSearch`, `SearchResult`, `ablation_table`, `RollingRunner`, `leg2_space` | Grid, random or coordinate search per window over HMM, Leg 1 and Leg 2 hyperparameters, with caching and ablation; loop over windows |
 
 A top-level `pipeline.py` exposes `CorrelationForecaster` with `fit`, `predict` and `evaluate`, and runs the rolling loop.
 
 ### inputs/
 
-- `from_corrforecast(run_dir, windows=None)` reads `features/pairs`, `features/market_daily.parquet`, `features/labels.parquet` (label intervals) and `forecasts/splits.json` (or builds the windows itself with the lengths above), and returns `X`, `y`, `Z`, `M`, `windows`, `cap_i`, `cap_j`. It never computes features.
+- `from_corrforecast(run_dir, windows=None)` reads `features/pairs`, `features/market_daily.parquet`, `features/labels.parquet` (label intervals) and `forecasts/splits.json` (or builds the windows itself with the lengths above), and returns `X`, `y`, `Z`, `M`, `windows`, `cap_i`, `cap_j`. It never computes features. Optional files: `features/regime_daily.parquet` (extra daily HMM inputs, joined onto `M` without overwriting its columns) and `features/sample_corr/` (SC_<k> sample correlations, `Panel.bench`: benchmark inputs, never features).
 - `validate_inputs` checks: unique (t, i, j) with i < j; `X`, `y` and `Z` aligned; feature names equal to `names.ALL_FEATURES`; `M` daily with the sort column present; windows of lengths 48/12/6 months (train ≥ 36 allowed, see Short blocks), ordered and non-overlapping, with test blocks of usable windows disjoint and gaps only where a window was dropped; and for each window, daily `M` covering its train period.
 
 ### regime/
 
 Implements [HMM usage](#hmm-usage).
 
-- `RegimeModel(regime="hmmK")` (K-state fit with a fixed seed, states sorted so μ_0 < … < μ_{K−1}), `forward_filter` (hand-written), `month_table` (`p_stress`, `state` per origin month).
+- `RegimeModel(regime="hmmK" | "hmmK:<set>")` (K-state fit with a fixed seed, states sorted so μ_0 < … < μ_{K−1} on the first input), `forward_filter` (hand-written), `month_table` (`p_stress`, `state` per origin month). `inputs.parse_regime`, `expand_regimes`; `diagnostics.window_diagnostics`, `regime_diagnostics`.
 - `regime="off"` MUST be supported as the "no HMM" ablation: one cluster, no fit.
 
 ### grouping/ (used by Leg 2)
@@ -275,9 +315,68 @@ Implements [HMM usage](#hmm-usage).
 - `ModelTree(split_vars, max_leaves, min_leaf_pairs, min_leaf_months=12)` is fitted within each regime on the train window. Its size is limited by `max_leaves`, the number of local models wanted.
 - CART criterion: the target to minimize is the loss of the fitted regression in each leaf, not the variance of y. A candidate split is scored by the reduction in the leaves' penalized regression loss.
 - For speed, the split search uses closed-form ridge on the Fisher-z target, atanh(clip(y, −0.999, 0.999)). It is computed from running sums of XᵀX and Xᵀy over the sorted values of each split variable. This is exact for `link="identity"` and a proxy for `link="tanh"`; the final leaf models are refitted with the true link and penalty (see models/).
-- A split is kept only if it lowers loss on inner walk-forward folds within the train window (Leakage rule 4). Then the tree grows to `max_leaves` and is pruned by inner-fold loss.
+- **Penalized splits** (`penalized_splits=True`, used by the `leg2` search space): the split gain is the penalized local objective of the final leaf fit, on the correlation scale, and the size is chosen on the nested path of subtrees. Theory below; the PSD constraint is never used inside the tree.
+- A split is kept only if it lowers loss on inner walk-forward folds within the train window (Leakage rule 4). Then the tree grows to `max_leaves` and is pruned by inner-fold loss (bottom-up by default, on the nested path with penalized splits).
 - **Splits use the features x** (the 25 raw features, thresholds in feature units), never the stock characteristics z: the local models should differ where the correlation dynamics differ, for example between pairs with low and high recent correlation. A pair's leaf can therefore change from month to month. Minimum leaf size: `min_leaf_pairs` distinct pairs, 12 distinct target months, and `min_leaf_pairs × 12` rows. (`split_on="characteristics"` keeps the v3 split on z; it is not searched.)
 - Output: a `Partition` mapping each row to (state, leaf), so that f_ij,t = f⁽ˡ⁾(x_ij,t) when x_ij,t ∈ bin⁽ˡ⁾, plus the tree hierarchy.
+- Diagnostics: `ModelTree.report()` gives the grown size, the kept size and the inner-fold path; every grown tree is logged and written to `trees.csv`.
+
+#### Penalized split criterion (theory, v3.2)
+
+*Why.* With the default criterion the tree is grown on a proxy (ridge on Fisher-z with penalty `split_alpha·n`), then the leaves are fitted on a different objective (tanh link, cross-leaf variance, elastic net). λ^var, the coupling between leaves, never enters the split search, so the tree cannot know that two candidate children would be shrunk back together. Penalized splits score a split by the decrease of the objective that is actually minimised.
+
+*Objective of one state.* With N = Σ_r w_r (the state's total fit weight), θ ∈ ℝ^{L×p} the leaf coefficients (intercept first) on the standardised design F, and P(λ; θ) as in penalty/:
+
+```latex
+J(\theta) = \frac{1}{2N}\sum_r w_r\big(y_r - f(F_r\theta_{l_r})\big)^2 + \frac{\lambda^{\text{var}}}{L}\sum_l\lVert\theta_l-\bar\theta\rVert^2
+  + \lambda\sum_l\Big(\rho\lVert\beta_l\rVert_1 + \tfrac{1-\rho}{2}\lVert\beta_l\rVert^2\Big),\qquad \theta_l = (\alpha_l, \beta_l)
+```
+
+*Leaf value.* Freeze every other leaf and the centre c = θ̄ (size-weighted, `penalty.theta_bar`, over the current leaves). Multiplying by 2N, the part of J that depends on one leaf with sufficient statistics A = FᵀWF, b = FᵀWy, yy = yᵀWy is
+
+```latex
+V(\theta; c, L') = \underbrace{yy - 2b^\top\theta + \theta^\top A\theta}_{\text{SSE}} + \mu\lVert\theta - c\rVert^2
+  + N\lambda(1-\rho)\lVert\beta\rVert^2 + 2N\lambda\rho\lVert\beta\rVert_1,\qquad \mu = \frac{2N\lambda^{\text{var}}}{L'}
+```
+
+with L′ the number of leaves after the split. The gain of splitting node P into children ℓ and r is
+
+```latex
+G = \min_\theta V_P(\theta) - \min_\theta V_\ell(\theta) - \min_\theta V_r(\theta)
+```
+
+all three under the same (c, L′). The root has L = 1 and c = θ_root, so it carries no variance term; its children are scored with L′ = 2. The variance term is the squared Frobenius norm of the centred coefficient matrix, tr(θᵀQθ) with Q = DᵀD/L, D = I − 1wᵀ (`penalty.variance_matrix`): every coefficient counts equally, which is why F must be the standardised design. As λ^var → ∞ every child is pulled to c and G → 0, so the tree stays at one leaf; at λ^var = 0 and ρ = 0 with the identity link, G is the ridge-loss gain with penalty Nλ (the old search used `split_alpha·n`, the node's own n).
+
+*Minimisers.* ρ = 0 (or λ = 0) has a closed form; ρ > 0 is solved by coordinate descent on the Gram matrix, warm-started from the parent's θ (`grouping/ridge.py:penalized_fit`):
+
+```latex
+\theta^* = \big(A + \mu I + N\lambda J\big)^{-1}(b + \mu c),\quad J = \operatorname{diag}(0,1,\dots,1);
+\qquad
+\theta_j \leftarrow \frac{S\big(b_j - \sum_{k\ne j}A_{jk}\theta_k + \mu c_j,\ N\lambda\rho[j>0]\big)}{A_{jj} + \mu + N\lambda(1-\rho)[j>0]}
+```
+
+S is the soft-threshold operator. Every threshold of every split variable (31 bins × 25 features) is scored with the batched ρ = 0 closed form from running sums of the binned statistics; for ρ > 0 only the best 5 per node (`enet_shortlist`) are re-scored by coordinate descent.
+
+*tanh link: IRLS surrogate.* The SSE on the correlation scale is not quadratic in θ. At the node's current θ₀ (the fit that created the node), u = Fθ₀, f′ = max(1 − tanh²u, 10⁻³), the Gauss–Newton (IRLS) working data
+
+```latex
+\tilde y = u + \frac{y - \tanh u}{f'},\qquad \tilde w = w f'^2,\qquad
+\sum_r \tilde w_r(\tilde y_r - F_r\theta)^2 \approx \sum_r w_r\big(y_r - \tanh(F_r\theta)\big)^2 \ \text{near}\ \theta_0
+```
+
+replace (y, w) in A, b, yy. They are built once per node, not per candidate. The root's θ₀ is the penalized fit on Fisher-z statistics. The identity link is exact.
+
+*Growth.* Best-first: split the leaf with the largest gain, if it exceeds `min_rel_gain`·|V_P| and both children meet the size floors. `min_rel_gain` is only a numerical floor when the size is chosen on the path (1e-7 in `leg2`; 1e-4, the old default, stopped real trees after one or two splits): growth runs to the ceiling and the inner-fold path picks the size. A split moves c and L′, so every remaining leaf's best candidate is recomputed after each accepted split (from cached per-bin statistics; with λ^var = 0 nothing moves and only the two children are scored). With `refresh_growth` = g > 1 (1.1 in `leg2`) the full re-scoring happens only when the number of leaves has grown by the factor g since the last one, and only the two new children are scored in between; the number of node evaluations then grows like L log L instead of L², which makes 500-leaf ceilings affordable. Best-first growth then yields nested trees T₁ ⊂ T₂ ⊂ … ⊂ T_max, recorded by the index of the split that created each node's children.
+
+*Size on the nested path.* For each size k, the k-leaf subtree's leaf map is scored on the inner walk-forward folds: `fit_leaves` with the shared penalty and the true link (no PSD) refitted on the fold's fitting rows (pairs subsampled as in the final fit), squared error on the checking rows; a leaf with no fitting rows in an early fold is predicted by the size-weighted θ̄ of the others. The tree keeps
+
+```latex
+k^* = \min\{k : \mathrm{CV}(k) \le (1 + \text{cv\_tol})\,\min_{k'}\mathrm{CV}(k')\}
+```
+
+the fewest leaves within `cv_tol` (default 0) of the best. All k up to the grown size are scored, or, above `max_path_evals` sizes (60 in `leg2`), every k up to 30 and log-spaced sizes beyond. This replaces bottom-up pruning.
+
+*Approximations*, all corrected by the final joint refit of every leaf: the other leaves and θ̄ are frozen while one leaf is split (block-coordinate); the IRLS surrogate for tanh; the shortlist for ρ > 0; λ^var, λ, ρ are fixed during growth. The tree is cached per (regime, max leaves, min leaf pairs, split rule, λ^var of growth) and reused while the leaf-fit penalties are swept. The λ^var of the split search is its own hyperparameter, `split_lam_var` (`Config.growth_lam_var`; default: the leaf fit's λ^var): in `leg2`, step 2 grows one tree per value of the CART grid {0, 1e-3, 3e-3, 1e-2, 3e-2, 1e-1} (at λ = 1e-3, ρ = 0.5) and keeps the best on validation; step 3 then sweeps the leaf fit's λ^var on that fixed tree. The inner-fold size scorer uses the growth λ^var too. Separating the two follows the spec's order (tree before penalties, set 2.2) and keeps the search tractable: a variance penalty strong enough to help the leaf fit can stop the tree from splitting at all (window 0 of the first real `leg2` run grew one leaf at λ^var = 1). The penalty's pull relative to the data in a leaf is about μ/A ≈ (2Nλ^var/L′)/(N/L′) = 2λ^var on standardised features, so the grid stops at 0.1 (a 20% pull), and below 1e-3 the growth equals λ^var = 0.
 
 ### models/
 
@@ -286,6 +385,7 @@ All models implement `fit(X, y, Z, partition=None)` and `predict(X, Z) → pd.Se
 | Model | Leg | Description |
 | --- | --- | --- |
 | `HARModel` | benchmark | Pooled OLS on `RC_d, RC_w, RC_m`, identity link, predictions clipped to [−1, 1] (BLT endnote 10). Equals `corrforecast`'s `HAR` on the same rows (see Rolling scheme for its fitting sample). |
+| `LWShrinkage` | benchmark | Rolling k-day sample correlation shrunk toward its cross-sectional mean, (k, δ) tuned on validation (see LW shrinkage benchmark below). |
 | `TreeLeg(kind="gbt" \| "rf")` | 1 | Within each state s, a LightGBM model or random forest on `X` and `Z`, trained on that state's time cluster D_s. Prediction ŷ = f_{ŝ_t}(x, z), clipped to [−0.999, 0.999]. With `regime="off"` it is one global tree model. GBT early stopping uses the last 12 train months, never validation. RF out-of-bag scores are not used. |
 | `LocalLinearTree` | 2 | Within each state, a `ModelTree` partition of the feature space, then one regression per leaf, f⁽ˡ⁾(x) = tanh(θ⁽ˡ⁾·x), fitted jointly across the leaves under the penalty P(λ; θ) and, with `psd=True`, the PSD constraint, on that state's time cluster D_s. Each month uses its assigned state's model. With `max_leaves=1` it is one regression per state; with `regime="off"` as well, it is one global regression on the 25 features, a tanh-link analogue of BLT's pooled LASSO. |
 
@@ -297,9 +397,28 @@ All models implement `fit(X, y, Z, partition=None)` and `predict(X, Z) → pd.Se
 
 Scale (MUST for n = 500, about 125,000 pairs per month, 48 train months):
 
-- Training subsamples pairs, stratified by (state, leaf) so every leaf keeps at least `min_pairs_per_pool` pairs (default 500). Subsampling is by pair, not by row, so each sampled pair keeps its full history. Sample size is a setting (default 20,000 pairs, about 1 million rows per window).
+- Training subsamples pairs, stratified by (state, leaf) so every leaf keeps at least `min_pairs_per_pool` pairs (default 500). Subsampling is by pair, not by row, so each sampled pair keeps its full history. Sample size is a setting (default 20,000 pairs, about 1 million rows per window; 60,000 in the `leg2` space, where 100 leaves × 500 pairs need 50,000).
 - Prediction, assembly and scoring run in chunks of months, so memory stays bounded by one chunk.
 - Ridge-based steps (the `ModelTree` split search, identity-link leaves, warm starts) use running sums of XᵀX and Xᵀy per leaf over all pairs. Tanh-link gradients are accumulated over month chunks.
+
+#### LW shrinkage benchmark (theory, v3.2)
+
+HAR is a regression on three lagged correlations. A natural non-regression benchmark is a shrunk sample correlation matrix (Ledoit and Wolf, 2004, "Honey, I shrunk the sample covariance matrix"), which corrects the noise in a sample estimate by pulling it toward a structured target. For pair (i, j) and origin month t:
+
+```latex
+\hat Y^{\text{LW}}_{ij,t} = (1-\delta)\,\hat\rho^{(k)}_{ij,t} + \delta\,\bar\rho^{(k)}_t,
+\qquad \bar\rho^{(k)}_t = \frac{1}{|\mathcal P_t|}\sum_{(i,j)\in\mathcal P_t}\hat\rho^{(k)}_{ij,t}
+```
+
+ρ̂^(k) is the realized correlation over the last k trading days up to month t's end (15-min plus overnight returns, as the features and the target); ρ̄^(k)_t is the constant-correlation target, the month's mean over its pairs. The matrix form is (1 − δ)R̂ + δ[(1 − ρ̄)I + ρ̄11ᵀ], a convex combination of a correlation matrix and a constant-correlation matrix, hence itself a correlation matrix when R̂ is one.
+
+*Tuning differs from LW.* LW's δ is the analytic minimiser of an expected Frobenius loss on the covariance scale under i.i.d. returns. Here (k, δ) are chosen on the validation months by the loss every model is selected on:
+
+```latex
+(k^*, \delta^*) = \arg\min_{k\in\mathcal K,\ \delta\in\{0, 0.05, \dots, 1\}} \sum_{t\in\text{val}}\big\lVert \hat Y^{\text{LW}}_t(k,\delta) - Y_t\big\rVert_F^2
+```
+
+then frozen for the test block. 𝒦 = {1, 5, 21} from RC_d, RC_w, RC_m, plus {10, 42, 63, 126, 252} from `features/sample_corr/` when built (`data/scripts/build_sample_corr.py`; a pair needs 60% of k common kept days). δ = 0 is the plain sample correlation (persistence at horizon k), δ = 1 the cross-sectional mean. Tuning scores unprojected forecasts (the convex combination is already almost a correlation matrix); the reported forecasts are projected like every other model's. A missing ρ̂ takes the month's mean. LW uses no fitted coefficients and never reads y when predicting.
 
 ### penalty/
 
@@ -345,6 +464,8 @@ n_l is the size of leaf l: its number of training rows (pair-months) within the 
 - The value-weighted (VW) version uses `corrforecast.evaluation.metrics.value_weights` (eq. 5); it is reported, but selection uses EW.
 - `report` breaks results down by regime, leaf, sector pair, window and BLT sub-period (`evaluation.subperiods`).
 - `write_corrforecast_predictions(out_dir)` writes the projected test predictions in `corrforecast`'s §5.4 format to corrlib's **own** folder (default `artifacts/corrlib/<run>/forecasts/predictions/year=<Y>/part-<YYYY-MM>.parquet`, one file per test block): `month, target_month, i, j, target, cap_i, cap_j, window` and one column per model. It never writes into the `corrforecast` run's folder. `corrforecast` reads the files through its `external` model type (`params.path` = `out_dir`). This way `corrforecast`'s `r2_table`, `dm_table` and applications (pairs trading, equity premium, risk targeting, GMV) run unchanged on corrlib's models.
+- **Second benchmark: LW-style shrinkage** (`models/shrinkage.py`, DECISIONS 44). Ŷ = (1 − δ)·ρ̂^(k) + δ·ρ̄^(k)_t, the pair's k-day realized correlation shrunk toward its cross-sectional mean of the month (the constant-correlation target of Ledoit and Wolf, 2004); k ∈ {1, 5, 21} from RC_d/w/m plus 10 … 252 days from `features/sample_corr/` when built, δ ∈ {0, 0.05, …, 1}, both tuned per window on the validation months by the Frobenius loss, then frozen for test. Every model gets a second R²_rel with LW in place of HAR (`R2_EW_LW`, `R2_VW_LW` in `oos.csv`; `r2_rel_lw` on validation). Selection still uses R²_rel against HAR (the ranking is the same).
+- Outputs of `RollingRunner.evaluate()` (CSV files of `run_corrlib.py evaluate`): `oos` (R²_rel vs HAR and vs LW, DM tests, by sub-period), `breakdown`, `selection`, `ablation`, `coefficients`, `coefficient_stability`, `leaf_equality`, `regimes`, `hyperparameters`, `families`, `trees` (per window, grown tree and state: grown and kept leaves, the inner-fold path), `lw_benchmark` (per window: k, δ and LW's validation R² against HAR), `monthly_loss`, `regime_path`.
 - Benchmarks reported alongside HAR: persistence (`RC_m`, this month's correlation), block constant correlation by sector pair, single-index model, and `corrforecast`'s SHAR, SHAR-F and LASSO forecasts read from the same run.
 
 ### significance/
@@ -387,8 +508,8 @@ Further work: data-snooping-robust comparison across the whole search (Hansen's 
 - `RollingRunner(windows)` runs `GridSearch` once per window, then forecasts that window's test block with the selected configuration and stores the forecasts. After the last window it calls the out-of-sample evaluation once.
 - `GridSearch(space, window)` fits every configuration on the train months and scores it on the validation months. It returns R²_rel on validation, its standard error, and the Clark–West p-values for the ablation pairs.
 - Caches by key: regime fits per (window, regime), partitions per (window, regime, tree config). Models reuse cached partitions. Neighbouring windows share 42 of 48 train months, so convex steps (identity-link ridge, lasso, elastic net) warm-start from the previous window's solutions. Non-convex fits never do (see the leakage audit under Purging and embargo); a window fitted cold must equal the same window fitted warm.
-- **Two modes over the same ranges.** `mode="grid"` (the `default` run) evaluates every grid point of each stage and, in the final stage, every on/off permutation of the components. `mode="random"` (the `fast` run) draws a fixed number of points per stage from the continuous ranges (log-uniform for scale parameters; each penalty is null with probability 0.2), then ablates the best configurations one component at a time. Draws are seeded by (seed, window, stage).
-- **Ablation (MUST).** Every grid includes the zero or "off" setting of every component, and the search runs over all permutations of on and off (grid mode; one at a time in random mode), so it shows whether any stage is unnecessary. The components are: `regime="off"` (no HMM), `max_leaves = 1` (no tree), λ^var = 0, λ = 0 (no elastic net), `link="identity"`, per-leaf tuning off, `psd=False`, and each leg alone. `ablation_table()` reports, per window and pooled over windows, for each component: the best configuration with it off and with it on, the difference in R²_rel, the Clark–West p-value, and the share of windows in which the component was kept.
+- **Three modes.** `mode="coordinate"` (the `leg2` space, v3.2) is described under Hyperparameters and search. `mode="grid"` (the `default` run) evaluates every grid point of each stage and, in the final stage, every on/off permutation of the components. `mode="random"` (the `fast` run) draws a fixed number of points per stage from the continuous ranges (log-uniform for scale parameters; each penalty is null with probability 0.2), then ablates the best configurations one component at a time. Draws are seeded by (seed, window, stage).
+- **Ablation (MUST).** Every grid includes the zero or "off" setting of every component, and the search runs over all permutations of on and off (grid mode; one at a time in random mode), so it shows whether any stage is unnecessary. The components are: `regime="off"` (no HMM), `max_leaves = 1` (no tree), λ^var = 0, λ = 0 (no elastic net), `link="identity"`, per-leaf tuning off, `psd=False`, and each leg alone. A space lists its own components (`SearchSpace.components`): the `leg2` space ablates only hmm, tree, var, enet and per_leaf, because link, PSD and the legs are fixed there; the selection rule counts only those, and configurations outside the space (the BLT lasso, with the identity link and no PSD) are reported but never selected. `ablation_table()` reports, per window and pooled over windows, for each component: the best configuration with it off and with it on, the difference in R²_rel, the Clark–West p-value, and the share of windows in which the component was kept.
 
 By default the search in each window runs in stages, following the hyperparameter groups:
 
@@ -410,7 +531,7 @@ Training objective, with τ = 48 training months:
 \mathcal{L}(\theta) = \frac{1}{\tau}\sum_{t=1}^{\tau} \big\lVert f(X_t;\theta) - Y_t \big\rVert_F^2 + P(\lambda;\theta)
 \quad\text{s.t.}\quad \hat Y_t = f(X_t;\theta) \in \mathrm{PSD}_{n\times n},
 \qquad
-f_{ij}(x_{ij,t}) = f^{(l)}(x_{ij,t}) \ \text{if}\ z_{ij,t} \in \text{bin}^{(l)},\quad f^{(l)}(x) = \tanh(\theta^{(l)} \cdot x)
+f_{ij}(x_{ij,t}) = f^{(l)}(x_{ij,t}) \ \text{if}\ x_{ij,t} \in \text{bin}^{(l)},\quad f^{(l)}(x) = \tanh(\theta^{(l)} \cdot x)
 ```
 
 - The norm is squared, so the loss splits into per-pair squared errors on the correlation scale. Each leaf's tanh-link regression optimizes its share of the objective exactly; no Fisher-z approximation is involved in the final fit. This is the same pooled squared-error loss as BLT's eq. (3), with local models and a different penalty.
@@ -422,7 +543,11 @@ f_{ij}(x_{ij,t}) = f^{(l)}(x_{ij,t}) \ \text{if}\ z_{ij,t} \in \text{bin}^{(l)},
 R^2_{\text{rel}} = 1 - \frac{\sum_t \lVert \hat Y_t - Y_t \rVert_F^2}{\sum_t \lVert \hat Y^{\text{HAR}}_t - Y_t \rVert_F^2}
 ```
 
-R²_rel > 0 means the model beats HAR; the Diebold–Mariano p-value says whether the gap is significant.
+R²_rel > 0 means the model beats HAR; the Diebold–Mariano p-value says whether the gap is significant. The same ratio with the LW benchmark in the denominator, on the same rows, is reported next to it (selection uses HAR; with a fixed benchmark the ranking of candidates is the same):
+
+```latex
+R^2_{\text{rel,LW}} = 1 - \frac{\sum_t \lVert \hat Y_t - Y_t \rVert_F^2}{\sum_t \lVert \hat Y^{\text{LW}}_t - Y_t \rVert_F^2}
+```
 
 ## Hyperparameters and search
 
@@ -431,6 +556,7 @@ Grouped as on the whiteboard: 1 = HMM, 2.1 = Leg 1 (tree models), 2.2 = Leg 2 (m
 | Set | Parameter | Grid (`default`) | Random range (`fast`) |
 | --- | --- | --- | --- |
 | 1. HMM | Number of states K (`regime`) | **off** (K = 1), hmm2, hmm3, hmm4 | same (all evaluated) |
+| 1. HMM | Input set (`regime="hmmK:<set>"`, DECISIONS 16a) | rc_ew alone (set A); others with `--hmm-inputs A,D,Fd` | same |
 | 2.1 Leg 1 | Kind | gbt, rf, **off** | gbt or rf, 6 draws |
 | 2.1 Leg 1 | GBT: learning rate; num leaves; min child rows | 0.03 / 0.1; 15 / 63; 500 / 5,000 | log-uniform 0.02–0.2; 7–127; 200–20,000 |
 | 2.1 Leg 1 | RF: min samples per leaf; max features | 50 / 1,000; 0.3 / 0.6 | log-uniform 20–5,000; uniform 0.2–0.8 |
@@ -443,6 +569,19 @@ Grouped as on the whiteboard: 1 = HMM, 2.1 = Leg 1 (tree models), 2.2 = Leg 2 (m
 | 2.2 Leg 2 | Link | tanh, **identity** | either |
 | 2.2 Leg 2 | PSD constraint in training | True, **False** | either |
 | 2.2 Leg 2 | Leg on/off | on, **off** | same |
+
+**Leg 2 search (`leg2` space, `leg2_space()`, DECISIONS 42).** Leg 1 is off; link tanh, PSD constraint on, max leaves 100 or 500 (ceilings: penalized splits and the inner-fold path decide the size; DECISIONS 45), min leaf 500 pairs, 60,000 training pairs. Searched: HMM (off / hmm2, or more regimes with `--hmm-inputs`), tree on (100 or 500) / off (1), per-leaf tuning on / off, and three penalty grids, each rounded to 2 significant digits.
+
+| Parameter | Grid (`leg2`) |
+| --- | --- |
+| λ^var (tree on only) | **0** and 24 log-spaced values 1e-2 … 1e2 (25) |
+| λ | **0** and 24 log-spaced values 1e-5 … 1e-1 (25) |
+| ρ (λ > 0 only) | 0, 0.04, …, 1 (26) |
+| Per-leaf (λ_l, ρ_l) | the same λ and ρ grids per leaf, within the per-leaf time budget |
+| Tree growth floor `min_rel_gain`; full re-scoring every ×`refresh_growth` leaves | 1e-7; 1.1 (fixed) |
+| λ^var of the tree growth (`split_lam_var`, penalized splits) | 0, 1e-3, 3e-3, 1e-2, 3e-2, 1e-1 (6; one tree each) |
+
+The joint grid has about 15,000 penalty settings, so the search is staged (coordinate search): 1. HMM on/off at λ = 1e-3, ρ = 0.5, one leaf; 2. tree on/off: one tree per max-leaves ceiling and per λ_var of growth in the CART grid {0, 1e-3, 3e-3, 1e-2, 3e-2, 1e-1} (`split_lam_var`), the best one then fixed; 3. sweeps of λ_var, then λ, then ρ over their whole grids, the others at the current best, twice; 4. per-leaf tuning on/off; 5. one-at-a-time ablation of hmm, tree, var, enet, per_leaf, then the selection rule below, counting only those five components.
 
 Ranges were reviewed on the first full run (DECISIONS 39): λ ≥ 0.1 zeroes every slope on standardised features and λ_var < 1e-2 has no effect, so those values were null in disguise; the relevance of every value is reported after each run (`hyperparameters.csv`: best validation R² with the value, gap to the window's best, share of windows selecting it).
 
@@ -517,6 +656,11 @@ All tests run on synthetic data with known structure, so correctness can be chec
 | End-to-end | On synthetic data, `LocalLinearTree` beats `HARModel` out of sample (R²_rel > 0, Diebold–Mariano p < 0.05) |
 | Inner fold order | In every inner fold, every fitting target month is before every checking target month, all inside the train window |
 | Scale | Every leaf keeps at least `min_pairs_per_pool` sampled pairs; chunked prediction equals unchunked prediction exactly |
+| HMM input sets (v3.2) | Set A equals the original model bit for bit; multi-column fits standardise on fitting days only and stay causal; a fallback keeps the input set; a missing column raises a clear error |
+| HMM diagnostics | Separation, uncertain share, durations, months per state and BIC equal the fitted model's; the stress indicator's threshold ignores later days |
+| Penalized splits | `penalty=None` reproduces the previous trees exactly; the coordinate-descent fit satisfies the KKT conditions and matches the closed form as ρ → 0; the variance term equals 2N·`Penalty.value`; λ^var → ∞ keeps one leaf; identity-link gain equals the ridge gain with Nλ; ρ = 1 gives sparse children; the IRLS gain ranks splits like a brute-force refit; the planted split is recovered and no-structure data keeps one leaf; leaf maps are nested; rows outside the fit and the folds never move the tree |
+| Leg 2 grid | Grid sizes and rounding; the coordinate search runs every stage with Leg 1 off; λ^var is irrelevant without the tree; ablation and selection count only the space's components |
+| LW benchmark | δ = 0 / 1 give the sample correlation / the month's mean; tuning recovers a planted (k, δ); SC_<k> columns join the candidates; every model gets R²_rel against both benchmarks and the BLT lasso row is present |
 
 Done means: all tests pass, `pytest` runs in under 5 minutes, and `examples/run_synthetic.py` prints the per-window selection table, the ablation table and the out-of-sample report with significance tests.
 
@@ -530,6 +674,7 @@ Six milestones; each ends with its tests passing before the next starts.
 4. **Model tree**: `ModelTree` with leaf-regression CART splits, inner-fold validation and pruning; full `LocalLinearTree` per time cluster; per-leaf penalty tuning.
 5. **Leg 1 and significance**: `TreeLeg` (GBT, RF) per state; `significance/` (Diebold–Mariano, Clark–West, Driscoll–Kraay coefficient tests with sample splitting and the window stability summary, leaf equality).
 6. **Search and rolling**: `GridSearch` with caching and ablation per window; `RollingRunner` over 23 windows; `CorrelationForecaster`; out-of-sample report; a full-size (n = 500) run on synthetic data.
+7. **v3.2 extensions**: HMM input sets and diagnostics; penalized split criterion with nested-path size selection; the `leg2` space and coordinate search; the LW-shrinkage benchmark and the sample-correlation build; tree-size reports.
 
 ## Consistency with the feature pipeline
 
