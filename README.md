@@ -49,6 +49,12 @@ commands; the [frozen protocol](docs/correlation_strategy_research.md) and
 and unfavorable comparisons. A separately frozen native-return supplement
 checks source consistency and January-June 2026 without changing the strategy.
 
+A second [robust allocation study](docs/robust_strategy_guide.md) adds effective-
+holding constraints, equal-risk budgeting, equal-weight anchoring, target
+smoothing, EWMA volatility and a Ledoit-Wolf correlation control. It uses one
+continuous ledger and explicitly labels all reused history exploratory. The
+[round-two protocol](docs/robust_strategy_protocol.md) preserves the fixed rules.
+
 ## Setup
 
 ```bash

@@ -195,3 +195,28 @@ See [the strategy guide](correlation_strategy_guide.md),
 [results](correlation_strategy_results.md),
 [frozen original protocol](correlation_strategy_research.md) and
 [native supplement protocol](native_strategy_extension_protocol.md).
+
+## Round-two robust allocations
+
+The concentration-controlled GMV, capped equal-risk budgeting, 50/50 capital
+anchor and 25% target-adjustment controls are fixed in a separate protocol.
+Every available date was already exposed, and the full report labels the
+results exploratory. A continuous ledger carries actual holdings, costs and
+signal state across reporting boundaries. All earlier results are retained.
+
+Common EWMA/sample volatility estimates, daily correlation, a NumPy Ledoit-Wolf
+correlation estimator and a labelled 50/50 forecast ensemble provide stronger
+controls. The LW estimator matched the installed sklearn reference to numerical
+precision; its diagonal is replaced with common volatilities for this comparison.
+The new candidate does not establish universal corrlib superiority. The primary
+norm-constrained result is unfavorable; secondary construction gains and stronger
+simple/LW references remain visible.
+
+Updated full suite: **375 passed, 6 skipped**. New tests cover convex allocator
+solutions/certificates, concentration and risk budgets, moment-based shrinkage,
+volatility response, exact past-window alignment, future-data invariance,
+ensemble endpoints, target-smoothing state and continuous-ledger period scoring.
+Norm-GMV passed 96 extreme PSD stress cases. ERC rejected 11 of 96 artificial
+near-zero-risk cases when optimality could not be certified; no unchecked result
+was returned. All actual portfolio cases ran successfully. Lint/format passed,
+and all eight report pages were rendered and visually checked.
