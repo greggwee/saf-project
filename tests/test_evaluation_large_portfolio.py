@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 from saf.evaluation.gmv import solve_gmv
-from saf.evaluation.large_portfolio import solve_large_gmv
+from saf.evaluation.large_portfolio import _polish_face, solve_large_gmv
 
 
 @pytest.mark.parametrize(
@@ -109,6 +109,41 @@ def test_nearly_singular_face_identification_and_zero_weight_entries():
     assert info["normalized_duality_gap"] <= 1e-10
     assert weights.min() >= 0
     assert weights.max() <= cap
+
+
+def test_singular_face_keeps_full_investment_nullspace_components():
+    # The pseudoinverse expression A^+1/(1'A^+1) has negative weights here and
+    # positive risk; the equality-constrained KKT solution has zero risk and is
+    # strictly feasible. Dropping the covariance nullspace is mathematically
+    # incorrect even when the final portfolio is long-only.
+    loadings = np.array([1.0, 2.0, -1.0])
+    covariance = np.outer(loadings, loadings)
+    initial = np.full(3, 1 / 3)
+    candidate = _polish_face(covariance, initial, 1.0)
+    assert candidate.sum() == pytest.approx(1, abs=1e-13)
+    assert candidate.min() > 0
+    assert abs(float(candidate @ loadings)) < 1e-12
+    assert float(initial @ covariance @ initial) > 0.1
+
+
+def test_full_universe_exactly_singular_oracle_without_a_ridge():
+    rng = np.random.default_rng(202405)
+    n = 120
+    feasible_null_weights = rng.uniform(0.5, 1.5, n)
+    feasible_null_weights /= feasible_null_weights.sum()
+    loadings = rng.normal(0.4, 1.0, (n, 8))
+    loadings[-1] = (
+        -(feasible_null_weights[:-1] @ loadings[:-1]) / feasible_null_weights[-1]
+    )
+    with np.errstate(divide="ignore", over="ignore", invalid="ignore"):
+        covariance = loadings @ loadings.T
+    weights, info = solve_large_gmv(covariance, return_diagnostics=True)
+    assert weights.sum() == pytest.approx(1, abs=1e-13)
+    assert weights.min() >= 0
+    assert weights.max() <= 0.25
+    assert abs(info["objective"]) < 1e-11
+    assert info["normalized_kkt_gap"] <= 1e-10
+    assert info["normalized_duality_gap"] <= 1e-10
 
 
 def test_warm_start_is_feasible_certified_and_not_mutated():

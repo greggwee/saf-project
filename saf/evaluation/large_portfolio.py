@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import numpy as np
 from scipy.linalg import cho_factor, cho_solve, lstsq
+from scipy.linalg.lapack import dpocon
 
 
 def _product(a: np.ndarray, b: np.ndarray) -> np.ndarray:
@@ -51,21 +52,38 @@ def _polish_face(a: np.ndarray, weights: np.ndarray, cap: float) -> np.ndarray:
         if upper.size
         else np.zeros(free.size)
     )
-    rhs = np.column_stack((np.ones(free.size), fixed_gradient))
-    try:
-        solutions = cho_solve(
-            cho_factor(block, check_finite=False), rhs, check_finite=False
-        )
-    except np.linalg.LinAlgError:
-        # A singular PSD matrix is legitimate. This is only an acceleration;
-        # coordinate transfers and the final duality certificate remain valid.
-        solutions = lstsq(block, rhs, cond=1e-13, check_finite=False)[0]
-    denominator = float(solutions[:, 0].sum())
-    if not np.isfinite(solutions).all() or denominator <= 0:
-        return weights
     remaining = 1.0 - float(weights[upper].sum())
-    level = (remaining + float(solutions[:, 1].sum())) / denominator
-    optimum = -solutions[:, 1] + level * solutions[:, 0]
+    try:
+        factor = cho_factor(block, check_finite=False)
+        reciprocal_condition, status = dpocon(
+            factor[0], float(np.linalg.norm(block, 1)), uplo="U"
+        )
+        if status or reciprocal_condition < 1e-13:
+            raise np.linalg.LinAlgError("Numerically singular covariance face.")
+        solutions = cho_solve(
+            factor,
+            np.column_stack((np.ones(free.size), fixed_gradient)),
+            check_finite=False,
+        )
+        denominator = float(solutions[:, 0].sum())
+        if not np.isfinite(solutions).all() or denominator <= 0:
+            return weights
+        level = (remaining + float(solutions[:, 1].sum())) / denominator
+        optimum = -solutions[:, 1] + level * solutions[:, 0]
+    except np.linalg.LinAlgError:
+        # A^+1/(1'A^+1) is NOT the equality-constrained solution if 1 has
+        # covariance-nullspace components. Solve the complete stationarity and
+        # full-investment system instead, retaining those zero-risk directions.
+        kkt = np.zeros((free.size + 1, free.size + 1))
+        kkt[:-1, :-1] = block
+        kkt[:-1, -1] = kkt[-1, :-1] = 1.0
+        rhs = np.r_[-fixed_gradient, remaining]
+        solution = lstsq(
+            kkt, rhs, cond=1e-13, check_finite=False, lapack_driver="gelsy"
+        )[0]
+        if not np.isfinite(solution).all():
+            return weights
+        optimum = solution[:-1]
     direction = optimum - weights[free]
     step = 1.0
     decreasing, increasing = direction < 0, direction > 0

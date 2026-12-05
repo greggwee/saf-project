@@ -317,9 +317,12 @@ def run_full_universe(
             covariance_store["oracle_full_cov"] = future_cov
             execution_dates = daily.index[daily.index.to_period("M") == month]
             for name, cov in covariance_store.items():
-                weights, certificate = solve_large_gmv(
-                    cov, config.max_weight, return_diagnostics=True
-                )
+                try:
+                    weights, certificate = solve_large_gmv(
+                        cov, config.max_weight, return_diagnostics=True
+                    )
+                except (ValueError, RuntimeError) as exc:
+                    raise RuntimeError(f"GMV failed for {month}/{name}: {exc}") from exc
                 solvers.append({"target_month": month, "strategy": name, **certificate})
                 with np.errstate(divide="ignore", over="ignore", invalid="ignore"):
                     forecast_variance = float(weights @ cov @ weights)
