@@ -19,8 +19,8 @@ import pandas as pd  # noqa: E402
 
 from saf.report import (ABLATION_NOTES, ABLATION_SHORT_LABELS, ABLATION_SHORT_NOTES, HYPERPARAMETER_NOTES, OOS_NOTES, OOS_SHORT_NOTES, SELECTION_NOTES,  # noqa: E402
                         fmt_p, number_macros,
-                        SUBPERIOD_NOTES, ablation_table, hyperparameter_table, latex_table, model_notes,
-                        oos_table, selection_table, subperiod_table)
+                        SUBPERIOD_NOTES, LW_NOTES, TREE_NOTES, ablation_table, hyperparameter_table, latex_table,
+                        lw_table, model_notes, oos_table, selection_table, subperiod_table, tree_table)
 
 SOURCE = "analysis/make_tables.py"
 R2 = r"$R^2_{\mathrm{rel}}$"
@@ -86,6 +86,18 @@ def main():
                ("mean_best_val_R2_pct", f"Best val.\\ {R2} (\\%)", "{:.2f}"), ("gap_pp", "Gap (pp)", "{:.2f}"),
                ("share_selected", "Selected", "{:.2f}")],
               HYPERPARAMETER_NOTES)
+    if (res / "trees.csv").exists() and len(trees := pd.read_csv(res / "trees.csv")):
+        write(out / "trees.tex", tree_table(trees),
+              [("max_leaves", "Max.\\ leaves", "{:.0f}"), ("growth", "Growth $\\lambda^{\\mathrm{var}}$", None),
+               ("windows", "Windows", "{:.0f}"), ("grown_median", "Grown", "{:.0f}"),
+               ("kept_median", "Kept", "{:.0f}"), ("kept_max", "Kept max.", "{:.0f}"),
+               ("share_split", "Split", "{:.2f}")],
+              TREE_NOTES)
+    if (res / "lw_benchmark.csv").exists():
+        write(out / "lw_benchmark.tex", lw_table(pd.read_csv(res / "lw_benchmark.csv")),
+              [("window", "Window", "{:.0f}"), ("k", "$k$", "{:.0f}"), ("delta", "$\\delta$", "{:.2f}"),
+               ("val_R2_pct", f"Val.\\ {R2} (\\%)", "{:.2f}")],
+              LW_NOTES)
     csv = {n: pd.read_csv(res / f"{n}.csv") if (res / f"{n}.csv").exists() else None
            for n in ("selection", "ablation")}
     (out / "numbers.tex").write_text(number_macros(oos, csv["selection"], csv["ablation"]))

@@ -1,6 +1,6 @@
 """Write the paper / slides figures from the model results (run_corrlib.py evaluate).
 
-Input: results/corrlib_15min/{selection,families,regime_path,oos,monthly_loss,hyperparameters}.csv.
+Input: results/corrlib_15min/{selection,families,regime_path,oos,monthly_loss,hyperparameters,trees}.csv.
 Output: paper/figures/*.pdf (slides reuse them); each figure is skipped if its CSV is missing.
 
     python analysis/make_figures.py
@@ -16,7 +16,8 @@ if str(ROOT) not in sys.path:
 
 import pandas as pd  # noqa: E402
 
-from saf.figures import cumulative_loss_figure, hyperparameter_figure, oos_figure, selection_figure  # noqa: E402
+from saf.figures import (cumulative_loss_figure, hyperparameter_figure, oos_figure, selection_figure,  # noqa: E402
+                         tree_size_figure)
 
 
 def _read(res, name, **kw):
@@ -34,10 +35,13 @@ def main():
     sel, fam, rp = _read(res, "selection"), _read(res, "families"), _read(res, "regime_path")
     oos, ml = _read(res, "oos"), _read(res, "monthly_loss")
     hp = _read(res, "hyperparameters", dtype={"value": str})
+    trees = _read(res, "trees")
     figs = {"selection": (sel is not None, lambda: selection_figure(sel, fam, rp)),
             "oos_r2": (oos is not None, lambda: oos_figure(oos)),
             "cumulative_loss": (ml is not None, lambda: cumulative_loss_figure(ml)),
-            "hyperparameters": (hp is not None and len(hp), lambda: hyperparameter_figure(hp))}
+            "hyperparameters": (hp is not None and len(hp), lambda: hyperparameter_figure(hp)),
+            "tree_sizes": (trees is not None and len(trees) and "config" in trees
+                           and trees["config"].str.contains("pen-splits").any(), lambda: tree_size_figure(trees))}
     for name, (ok, make) in figs.items():
         if ok:
             make().savefig(out / f"{name}.pdf")

@@ -346,7 +346,7 @@ class RollingRunner:
         t = t[t["status"].astype(str).str.startswith("ok")]
         cols = ["K", "leg1_kind", "gbt_learning_rate", "gbt_num_leaves", "gbt_min_child_samples",
                 "rf_min_samples_leaf", "rf_max_features", "max_leaves", "min_leaf_pairs", "lam_var", "lam", "rho",
-                "link", "per_leaf", "psd"]
+                "link", "per_leaf", "psd", "split_lam_var", "features"]
         best_w = t.groupby("window")["r2_rel"].max()
         rows = []
         for c in cols:
@@ -388,7 +388,7 @@ class RollingRunner:
 
 
 LOG_SCALE = {"gbt_learning_rate", "gbt_num_leaves", "gbt_min_child_samples", "rf_min_samples_leaf",
-             "min_leaf_pairs", "lam_var", "lam"}
+             "min_leaf_pairs", "lam_var", "lam", "split_lam_var"}
 
 
 def _bin_value(col, v):
