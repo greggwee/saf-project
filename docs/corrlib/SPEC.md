@@ -579,6 +579,7 @@ Grouped as on the whiteboard: 1 = HMM, 2.1 = Leg 1 (tree models), 2.2 = Leg 2 (m
 | ρ (λ > 0 only) | 0, 0.04, …, 1 (26) |
 | Per-leaf (λ_l, ρ_l) | the same λ and ρ grids per leaf, within the per-leaf time budget |
 | Tree growth floor `min_rel_gain`; full re-scoring every ×`refresh_growth` leaves | 1e-7; 1.1 (fixed) |
+| Elastic net λ while growing the tree (`split_lam`) | 0 (fixed; λ is tuned on the fixed tree in step 3) |
 | λ^var of the tree growth (`split_lam_var`, penalized splits) | 0, 1e-3, 3e-3, 1e-2, 3e-2, 1e-1 (6; one tree each) |
 
 The joint grid has about 15,000 penalty settings, so the search is staged (coordinate search): 1. HMM on/off at λ = 1e-3, ρ = 0.5, one leaf; 2. tree on/off: one tree per max-leaves ceiling and per λ_var of growth in the CART grid {0, 1e-3, 3e-3, 1e-2, 3e-2, 1e-1} (`split_lam_var`), the best one then fixed; 3. sweeps of λ_var, then λ, then ρ over their whole grids, the others at the current best, twice; 4. per-leaf tuning on/off; 5. one-at-a-time ablation of hmm, tree, var, enet, per_leaf, then the selection rule below, counting only those five components.
