@@ -34,6 +34,10 @@ def file_digest(path: Path) -> str:
 def prediction_files(run_dir: Path) -> list[Path]:
     """Locate the native export, accepting a run or its prediction-root folder."""
     root = Path(run_dir).resolve()
+    if any((folder / ".incomplete_export").exists() for folder in [root, *list(root.parents)[:3]]):
+        raise ValueError(
+            "This handoff export is incomplete; finish or regenerate it before evaluation."
+        )
     candidates = [
         root / "predictions" / "forecasts" / "predictions",
         root / "forecasts" / "predictions",
@@ -43,6 +47,13 @@ def prediction_files(run_dir: Path) -> list[Path]:
         files = sorted(folder.glob("year=*/*.parquet"))
         if files:
             return files
+    if (root / "monthly_loss.csv").is_file() or (root / "oos.csv").is_file():
+        raise FileNotFoundError(
+            "This is a summary-only corrlib folder. Aggregate losses and R2 scores "
+            "cannot reconstruct pair-level correlation forecasts. Obtain the run's "
+            "predictions/forecasts/predictions/ archive, or export a small subset "
+            "from the team's saved window results without retraining."
+        )
     raise FileNotFoundError(
         "No corrlib prediction archive: expected "
         "<run>/predictions/forecasts/predictions/year=YYYY/*.parquet. "

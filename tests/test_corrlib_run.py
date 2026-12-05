@@ -69,3 +69,21 @@ def test_features_to_corrlib_end_to_end(tmp_path):
     assert any((out / "predictions").rglob("*.parquet"))
     exported = pd.read_parquet(next((out / "predictions").rglob("*.parquet")))
     assert {"corrlib", "HAR", "persistence", "sector_block"} <= set(exported.columns)
+
+    # A small handoff is extracted from this actual saved WindowResult, not refit.
+    from saf.evaluation.handoff import export_saved_forecasts
+    from saf.evaluation.corrlib import prediction_files
+
+    ids = sorted(set(exported.i) | set(exported.j))[:3]
+    handoff = tmp_path / "evaluation_handoff"
+    info = export_saved_forecasts(inputs, out, handoff, ids)
+    subset = pd.concat([pd.read_parquet(p) for p in prediction_files(handoff)])
+    expected = exported.loc[exported.i.isin(ids) & exported.j.isin(ids)]
+    keys = ["month", "i", "j"]
+    pd.testing.assert_frame_equal(
+        subset.set_index(keys)[["target", "corrlib", "HAR"]].sort_index(),
+        expected.set_index(keys)[["target", "corrlib", "HAR"]].sort_index(),
+        check_dtype=False,
+        check_index_type=False,
+    )
+    assert info["training_performed"] is False

@@ -6,7 +6,7 @@
     "code": "feature/testing-stage-corrlib; based on current main",
     "validation": "See docs/evaluation_validation.md",
     "real_prices": "20-stock cached public-data comparison with historical placeholder correlation forecasts completed",
-    "actual_corrlib_forecasts": "Not present locally; trained-model economic value not evaluated",
+    "actual_corrlib_forecasts": "Shared aggregate results imported on 2026-12-05; pair-level forecast archive still absent",
     "scale": "Full-history 500-stock/PIT run not validated"
   },
   "entrypoints": {
@@ -14,7 +14,9 @@
     "console": "saf-evaluate",
     "api": "saf.evaluation.suite.run_evaluation(inputs, output_dir, config)",
     "pdf": "saf.evaluation.report.export_report(output_dir, pdf_path)",
-    "adapter": "saf.evaluation.corrlib.load_corrlib_run"
+    "adapter": "saf.evaluation.corrlib.load_corrlib_run",
+    "summary_only": "python analysis/read_corrlib_summary.py --run <summary-folder> --out <new-output>",
+    "stored_forecast_export": "python analysis/export_evaluation_forecasts.py --inputs <model_inputs> --run <producer-run> --out <new-export> --assets <PERMNOs> --models corrlib HAR"
   },
   "mode_selection": {
     "corrlib": "--corrlib-run plus --models --stock-returns --market-returns --spy-prices; --eligibility recommended",
@@ -665,5 +667,15 @@
     "oracle_full_cov": "API supplied realized covariance, else subsequent daily-close covariance; not necessarily the same correlation target",
     "warning": "Hindsight only, never tradable"
   },
-  "report_limit": "The optional six-page PDF supports two correlation models; CSV calculations support more"
+  "report_limit": "The optional six-page PDF supports two correlation models; CSV calculations support more",
+  "summary_only": {
+    "sources": [
+      "monthly_loss.csv",
+      "oos.csv"
+    ],
+    "available": "Native Frobenius-loss accuracy and cross-check of EW relative R2",
+    "unavailable": "Pair RMSE/MAE/bias/calibration and all Parts 2-4 performance",
+    "time_alignment": "Native monthly_loss.t is origin; target is t+1",
+    "missing": "predictions/forecasts/predictions/year=YYYY/*.parquet with explicit model and benchmark values"
+  }
 }

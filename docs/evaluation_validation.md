@@ -84,3 +84,29 @@ future targets require an origin-eligibility audit. The six-page PDF supports
 two selected methods; CSV evaluation can compare more. Macro controls are not
 implemented in the new ERP regression. No settings were selected to maximize
 this example's test-period Sharpe.
+
+## Shared run handoff checked 2026-12-05
+
+The provided Drive run was downloaded and inspected: 13 summary files, no
+pair-level parquet forecasts or matrix arrays. Its 138 native monthly loss rows
+map from origins 2014-12..2026-05 to targets 2015-01..2026-06. Recomputed EW
+relative R2 agrees with every full-period row in the producer's `oos.csv`.
+The actual summary-only accuracy report is two pages and was checked visually.
+Parts 2-4 were not run from those aggregate files.
+
+The code now distinguishes summary-only inputs from pair archives and can export
+an explicit small asset subset from the producer's stored window forecasts
+without refitting. It marks unfinished exports and rejects them downstream.
+An integration test compares a real synthetic WindowResult export against the
+original corrlib writer, including IDs, targets and forecast values. Additional
+tests check summary metric/date alignment, inconsistent-run rejection, unavailable
+model rejection and preservation of exact stored forecast values after subsetting.
+
+Full updated suite: **192 passed, 6 skipped**. Seven new handoff/summary tests
+passed separately. Lint/format checks passed for the changed evaluation package,
+its tests and the two thin scripts. The existing upstream numerical-backend
+warnings remain as described above. Original downloaded data files and private outputs
+remain outside Git; only code, tests and generic handoff instructions are staged.
+
+See [shared_run_handoff.md](shared_run_handoff.md) for the missing forecast contract
+and an eight-stock export command for the producing model environment.

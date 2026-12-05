@@ -100,3 +100,12 @@ Rebuild the specification PDF:
 ```sh
 python -m saf.evaluation.specification --output artifacts/evaluation_spec.pdf
 ```
+
+## Shared run containing summary CSVs only
+
+See [the shared-run handoff](shared_run_handoff.md). The actual run's
+`monthly_loss.csv` and `oos.csv` can be imported for native matrix-loss accuracy
+with `analysis/read_corrlib_summary.py`. They cannot supply pair forecasts or
+portfolio weights. The separate `analysis/export_evaluation_forecasts.py` helper
+extracts a small native forecast archive from stored producer-owned window
+results without training, in the matching model-code environment.

@@ -31,6 +31,8 @@ corrlib forecasts: correlation accuracy, equity-premium forecasting, SPY/cash
 allocation and long-only global minimum variance portfolios. See
 [the run guide](docs/evaluation.md), [per-section specification](docs/evaluation_handoff.md)
 and [validation record](docs/evaluation_validation.md).
+For a shared run with summary CSVs only, see the
+[missing-forecast handoff](docs/shared_run_handoff.md).
 
 `pip install -r requirements-evaluation.txt` installs the evaluation/report tools
 without model-training dependencies. `python -m saf.evaluation.cli --help` shows
