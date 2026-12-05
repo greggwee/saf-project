@@ -32,8 +32,9 @@ hmm-diagnostics:  ## HMM input sets compared per window (HMM_INPUTS=A,B,D) -> re
 modal-inputs:  ## model inputs on Modal (volume saf-model holds /features)
 	modal run analysis/modal_corrlib.py --stage inputs
 
-modal-fit:  ## every window in parallel on Modal, detached
-	modal run --detach analysis/modal_corrlib.py --stage fit --space $(SPACE) --hmm-inputs $(HMM_INPUTS)
+modal-fit:  ## deploy, then spawn every window on Modal (survives the client exiting)
+	modal deploy analysis/modal_corrlib.py
+	modal run analysis/modal_corrlib.py --stage fit --spawn --space $(SPACE) --hmm-inputs $(HMM_INPUTS)
 
 modal-status:  ## windows done on Modal
 	modal run analysis/modal_corrlib.py --stage status
