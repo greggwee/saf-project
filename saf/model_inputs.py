@@ -109,6 +109,18 @@ def pair_frame(pairs, chars=None):
     return out
 
 
+def feature_frame(pairs):
+    """corrlib rows of one month's features only: month (month-end Timestamp of t), i, j and
+    :data:`MODEL_FEATURES` from a table with saf.pairs names (e.g. the denoised features of
+    ``saf.denoise.denoised_features``). Pairs are ordered i < j. Missing values stay NaN."""
+    pi, pj = pairs["permno_i"].to_numpy(np.int64), pairs["permno_j"].to_numpy(np.int64)
+    month = pd.to_datetime(pairs["month"]).dt.to_period("M").dt.to_timestamp(how="end").dt.normalize()
+    out = pd.DataFrame({"month": month.to_numpy(), "i": np.minimum(pi, pj), "j": np.maximum(pi, pj)})
+    for f in MODEL_FEATURES:
+        out[f] = pairs[{v: k for k, v in FEATURE_NAMES.items()}[f]].to_numpy(np.float32)
+    return out
+
+
 def complete_rows(df):
     """Keep the rows of a :func:`pair_frame` table whose 25 features are all finite.
 

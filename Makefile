@@ -4,7 +4,7 @@ SPACE ?= fast
 HMM_INPUTS ?= A
 RESULTS ?= results/corrlib_15min
 
-.PHONY: help install test features model-inputs model hmm-diagnostics modal-inputs modal-fit modal-status \
+.PHONY: help install test features model-inputs model denoised hmm-diagnostics modal-inputs modal-fit modal-status \
         modal-evaluate modal-get tables figures paper slides all clean
 
 help:  ## list targets
@@ -25,6 +25,9 @@ model-inputs:  ## data/features/ -> data/model_inputs/
 model:  ## corrlib, every window then the evaluation, locally -> results/corrlib_15min/
 	$(PY) analysis/run_corrlib.py fit --space $(SPACE) --hmm-inputs $(HMM_INPUTS)
 	$(PY) analysis/run_corrlib.py evaluate --space $(SPACE) --hmm-inputs $(HMM_INPUTS)
+
+denoised:  ## BMN-denoised features from the daily blocks -> data/features/denoised_bmn/, data/model_inputs/
+	$(PY) data/scripts/build_denoised.py
 
 hmm-diagnostics:  ## HMM input sets compared per window (HMM_INPUTS=A,B,D) -> results/hmm_inputs/
 	$(PY) analysis/hmm_diagnostics.py --sets $(HMM_INPUTS)
