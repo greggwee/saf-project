@@ -13,16 +13,25 @@ def paired_portfolio_interval(
     block_months: int = 6,
     repetitions: int = 2000,
     seed: int = 2026,
+    confidence_level: float = 0.95,
 ) -> dict:
     """Circularly resample paired calendar-month blocks and recompute daily stats.
 
     Corrlib and the benchmark share each resampled date, preserving cross-method
     dependence. Annual excess Sharpe uses sqrt(252); volatility uses raw daily
-    net returns. Percentile intervals are approximate, especially in short tests.
+    net returns. ``confidence_level`` controls the two-sided percentile interval;
+    its default preserves the original 95% output. Intervals are approximate,
+    especially in short tests or when using extreme multiplicity-adjusted tails.
     """
     columns = {"date", "strategy", "net_return", "risk_free_return"}
     if not columns <= set(daily) or repetitions < 50 or block_months < 1:
-        raise ValueError("Need daily portfolio data, >=50 repetitions and a positive block.")
+        raise ValueError(
+            "Need daily portfolio data, >=50 repetitions and a positive block."
+        )
+    if not np.isfinite(confidence_level) or not 0 < confidence_level < 1:
+        raise ValueError(
+            "Confidence level must be finite and strictly between zero and one."
+        )
     names = [f"{family}__corrlib", f"{family}__{benchmark}"]
     panels = []
     for name in names:
@@ -54,7 +63,9 @@ def paired_portfolio_interval(
         sd = x.std(axis=0, ddof=1)
         vol = r.std(axis=0, ddof=1)
         if (sd <= 1e-12).any() or (vol <= 1e-12).any():
-            raise ValueError("Nonzero return variation is required for paired statistics.")
+            raise ValueError(
+                "Nonzero return variation is required for paired statistics."
+            )
         sharpes = x.mean(axis=0) / sd * np.sqrt(252)
         return sharpes[0] - sharpes[1], vol[0] / vol[1]
 
@@ -62,17 +73,23 @@ def paired_portfolio_interval(
     rng = np.random.default_rng(seed)
     draws = np.empty((repetitions, 2))
     for k in range(repetitions):
-        starts = rng.integers(0, len(months), size=int(np.ceil(len(months) / block_months)))
-        selected = np.concatenate([(s + np.arange(block_months)) % len(months) for s in starts])
+        starts = rng.integers(
+            0, len(months), size=int(np.ceil(len(months) / block_months))
+        )
+        selected = np.concatenate(
+            [(s + np.arange(block_months)) % len(months) for s in starts]
+        )
         indices = np.concatenate([groups[int(m)] for m in selected[: len(months)]])
         draws[k] = statistics(indices)
-    low, high = np.quantile(draws, [0.025, 0.975], axis=0)
+    tail = (1 - confidence_level) / 2
+    low, high = np.quantile(draws, [tail, 1 - tail], axis=0)
     return {
         "family": family,
         "benchmark": benchmark,
         "block_months": block_months,
         "n_months": len(months),
         "repetitions": repetitions,
+        "confidence_level": confidence_level,
         "sharpe_difference": actual[0],
         "sharpe_ci_low": low[0],
         "sharpe_ci_high": high[0],
