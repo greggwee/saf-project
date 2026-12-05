@@ -417,3 +417,20 @@ def test_growth_lam_var_changes_the_grown_tree(small):
     tied = LocalLinearTree(split_lam_var=1e9, **kw).fit(p.X[tr], p.y[tr], p.Z[tr], ctx)
     assert max(r["grown_leaves"] for r in free.tree_report_) > 1
     assert all(r["grown_leaves"] == 1 for r in tied.tree_report_)
+
+
+def test_growth_without_elastic_net_grows_larger_trees(small):
+    """The per-leaf elastic net in the split gain costs N·λ‖β‖² per new leaf: growing at λ = 0
+    (split_lam = 0, the leg2 default) gives trees at least as large as growing at the leaf λ."""
+    from saf.corrlib.search import leg2_space
+    p, _ = small
+    w = p.windows[0]
+    ctx = regime_context(p, w, "hmm2")
+    tr = p.block_rows(w, "train")
+    kw = dict(max_leaves=40, min_leaf_pairs=20, lam=0.01, lam_var=0.0, split_lam_var=0.0, penalized_splits=True,
+              min_rel_gain=1e-7, prune=False)
+    with_net = LocalLinearTree(**kw).fit(p.X[tr], p.y[tr], p.Z[tr], ctx)
+    no_net = LocalLinearTree(split_lam=0.0, **kw).fit(p.X[tr], p.y[tr], p.Z[tr], ctx)
+    g = lambda m: sum(r["grown_leaves"] for r in m.tree_report_)
+    assert g(no_net) > 2 * g(with_net)                                   # [15, 25] vs [4, 1] leaves
+    assert leg2_space().split_lam == 0.0 and SearchSpace().split_lam is None

@@ -207,7 +207,7 @@ class GridSearch:
             budget = max(sp.per_leaf_budget_frac * self.leg2_seconds - self.per_leaf_seconds, 0.0)
         model = LocalLinearTree(**cfg.leg2_kwargs(), per_leaf_budget_s=budget, cv_tol=sp.cv_tol,
                                 max_path_evals=sp.max_path_evals, min_rel_gain=sp.min_rel_gain,
-                                refresh_growth=sp.refresh_growth,
+                                refresh_growth=sp.refresh_growth, split_lam=sp.split_lam,
                                 lam_grid=sp.leg_lam_grid or sp.lam, rho_grid=sp.leg_rho_grid or sp.rho,
                                 max_train_pairs=sp.max_train_pairs, min_pairs_per_pool=sp.min_pairs_per_pool,
                                 seed=sp.seed)

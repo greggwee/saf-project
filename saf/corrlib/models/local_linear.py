@@ -59,7 +59,8 @@ class LocalLinearTree:
                  psd_max_assets: int | None = 150, psd_eps: float = 1e-6, psd_mu: float = 10.0,
                  psd_outer: int = 10, psd_tol: float = 1e-4, penalized_splits: bool = False,
                  cv_tol: float = 0.0, enet_shortlist: int = 5, max_path_evals: int | None = None,
-                 split_lam_var: float | None = None, refresh_growth: float = 1.0):
+                 split_lam_var: float | None = None, refresh_growth: float = 1.0,
+                 split_lam: float | None = None):
         if split_on not in SPLIT_ON:
             raise ValueError(f"split_on must be one of {SPLIT_ON}")
         self.max_leaves, self.min_leaf_pairs, self.min_leaf_months = max_leaves, min_leaf_pairs, min_leaf_months
@@ -76,6 +77,7 @@ class LocalLinearTree:
         self.max_path_evals = max_path_evals
         self.split_lam_var = split_lam_var      # λ_var of the split search (None: lam_var)
         self.refresh_growth = refresh_growth
+        self.split_lam = split_lam              # elastic-net λ of the split search (None: lam)
 
     @property
     def growth_lam_var(self) -> float:
@@ -132,7 +134,9 @@ class LocalLinearTree:
                 if self.penalized_splits:
                     tree = ModelTree(self.max_leaves, self.min_leaf_pairs, self.min_leaf_months,
                                      self.split_alpha, self.n_bins, self.min_rel_gain, self.prune,
-                                     penalty=Penalty(self.growth_lam_var, self.lam, self.rho), link=self.link,
+                                     penalty=Penalty(self.growth_lam_var,
+                                                     self.lam if self.split_lam is None else self.split_lam,
+                                                     self.rho), link=self.link,
                                      enet_shortlist=self.enet_shortlist, cv_tol=self.cv_tol,
                                      max_path_evals=self.max_path_evals,
                                      refresh_growth=self.refresh_growth).fit(
