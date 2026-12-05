@@ -155,3 +155,43 @@ timing, invariance to changes in future targets, rejection of missing previous
 pairs, rejection of incomplete fixed matrices, and all-four execution/reporting.
 The full suite passed: **197 passed, 6 skipped**; lint/format checks passed. The
 existing upstream numerical-backend warnings remain as described earlier.
+
+## Additional strategy study and native data checks
+
+The original four-section results are preserved. Additional maximum-diversification,
+equal-weight risk-target and common-momentum/tracking-risk experiments follow a
+protocol committed before their 2023-2025 outcomes were calculated. Development
+screening and prior visibility of the old eight-stock aggregate are disclosed.
+All declared families, 20/8-stock samples, 63/252-session volatility windows and
+0/5/10bps cost cases are retained. A stronger daily historical covariance baseline
+is reported alongside persistence; no absent HAR forecast is invented.
+
+The 20-stock primary maximum-diversification comparison has net Sharpe
+0.393/0.362/0.210 for corrlib/persistence/daily historical. Its Sharpe-difference
+intervals include zero. Equal weight and SPY have higher Sharpe in this period.
+Momentum's model-relative improvements and the unfavorable GMV/risk-target
+comparisons are retained. Factor-adjusted active alpha is not established.
+
+Native CRSP total returns reproduce that comparison closely. A separately
+recorded January-June 2026 historical extension applies unchanged rules and
+reports actual six-month returns, not annualized CAGR, as its main return measure.
+It is retrospective and too short for a robust Sharpe claim. Native index_hold
+is a hypothetical CRSP index tracker, not observed SPY ETF execution.
+
+The streaming coverage audit checks every one of the 138 target months without
+filling forecasts, dropping names or reading future outcomes. It identifies
+incomplete matrices, inadequate past-return histories and missing eligible PIT
+members; the full-universe portfolio study remains outstanding.
+
+Final full suite: **299 passed, 6 skipped**. New tests cover independent maximum-
+diversification solutions, optimizer constraints and scaling, common momentum
+formation/timing, no-lookahead allocations, paired resampling, native input
+alignment, decimal RF, strict coverage and factor-attribution identities.
+The optimizers also passed independent PSD/stability stress checks. Lint and
+format checks pass. The main eight-page report and four-page native supplement
+were rendered and checked visually, then combined with section bookmarks.
+
+See [the strategy guide](correlation_strategy_guide.md),
+[results](correlation_strategy_results.md),
+[frozen original protocol](correlation_strategy_research.md) and
+[native supplement protocol](native_strategy_extension_protocol.md).

@@ -41,6 +41,14 @@ The exporter saves benchmarks alongside the selected model. The shared-run
 example evaluates actual corrlib forecasts against explicit historical persistence.
 The separate price-only example retains labelled placeholder forecasts.
 
+Additional research evaluates maximum diversification, a common momentum signal
+with a tracking-risk limit, and equal-weight volatility targeting. The
+[strategy guide](docs/correlation_strategy_guide.md) specifies inputs, outputs and
+commands; the [frozen protocol](docs/correlation_strategy_research.md) and
+[results](docs/correlation_strategy_results.md) preserve the development search
+and unfavorable comparisons. A separately frozen native-return supplement
+checks source consistency and January-June 2026 without changing the strategy.
+
 ## Setup
 
 ```bash
