@@ -448,6 +448,7 @@ def test_loader_reads_the_denoised_features(synth, tmp_path):
     part = run / "features" / "denoised" / "year=2010"
     part.mkdir(parents=True)
     d.to_parquet(part / "part.parquet", index=False)
+    (part.parent / "source.json").write_text("{}")                     # build_denoised.py writes it there
     q = from_corrforecast(run, validate=False)
     Xd = q.features("denoised")
     assert list(Xd.columns) == list(q.X.columns) and Xd.index.equals(q.X.index)

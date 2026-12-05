@@ -53,7 +53,7 @@ def read_bench(features_dir: Path, idx: pd.MultiIndex) -> pd.DataFrame | None:
     d = features_dir / "sample_corr"
     if not d.exists():
         return None
-    df = ds.dataset(d, format="parquet", partitioning="hive").to_table().to_pandas()
+    df = ds.dataset(d, format="parquet", partitioning="hive", exclude_invalid_files=True).to_table().to_pandas()
     df = df.drop(columns=[c for c in ("year",) if c in df.columns])
     df["month"] = pd.to_datetime(df["month"]).astype("datetime64[ns]")
     df = df.set_index(pd.MultiIndex.from_arrays([df.pop("month"), df.pop("i").astype(np.int64),
@@ -68,7 +68,7 @@ def read_denoised(features_dir: Path, X: pd.DataFrame) -> tuple[pd.DataFrame | N
     d = features_dir / "denoised"
     if not d.exists():
         return None, 0
-    df = ds.dataset(d, format="parquet", partitioning="hive").to_table().to_pandas()
+    df = ds.dataset(d, format="parquet", partitioning="hive", exclude_invalid_files=True).to_table().to_pandas()
     df["month"] = pd.to_datetime(df["month"]).astype("datetime64[ns]")
     idx = pd.MultiIndex.from_arrays([df["month"], df["i"].astype(np.int64), df["j"].astype(np.int64)],
                                     names=["t", "i", "j"])
