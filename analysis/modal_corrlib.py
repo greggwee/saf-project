@@ -16,6 +16,8 @@ Run:
   modal run analysis/modal_corrlib.py --stage windows                 # list the rolling windows
   modal run analysis/modal_corrlib.py --stage fit --window 0          # time one window first
   modal run --detach analysis/modal_corrlib.py --stage fit            # every window, in parallel
+  modal deploy analysis/modal_corrlib.py                              # robust: deploy, then
+  modal run analysis/modal_corrlib.py --stage fit --spawn             # spawn every window and return
   modal run analysis/modal_corrlib.py --stage status
   modal run analysis/modal_corrlib.py --stage evaluate                # once, after every window
   modal volume get saf-model /results/corrlib_15min results/          # CSVs + predictions locally
@@ -24,6 +26,9 @@ Run:
 ``--space default`` (the spec's full grid; hours per window); ``--hmm-inputs A,D,Fd`` compares HMM
 input sets (needs features/regime_daily.parquet in the model inputs);
 ``--run NAME`` keeps several result sets apart; ``--force`` refits windows already saved.
+``--spawn`` submits each window to the *deployed* app (``modal deploy`` first, with the code to run)
+and returns at once: the fits keep running if this client exits, unlike ``modal run --detach``, whose
+parallel map was cancelled when the client was killed. Preempted containers restart their window.
 """
 import os
 import subprocess
@@ -126,7 +131,7 @@ def _sets(hmm_inputs: str) -> tuple:
 
 @app.local_entrypoint()
 def main(stage: str = "fit", window: int = -1, space: str = "fast", run: str = "corrlib_15min",
-         force: bool = False, hmm_inputs: str = "A"):
+         force: bool = False, hmm_inputs: str = "A", spawn: bool = False):
     if stage == "inputs":
         build_inputs.remote()
         print(f"model inputs written to {VOLUME_NAME}:/model_inputs")
@@ -156,7 +161,14 @@ def main(stage: str = "fit", window: int = -1, space: str = "fast", run: str = "
     todo = [window] if window >= 0 else windows.remote()[0]
     todo = [w for w in todo if force or w not in done]
     print(f"fitting windows {todo} with space={space!r}, hmm_inputs={hmm_inputs!r}, run={run!r}")
-    for w in fit.map(todo, kwargs={"space": space, "run": run, "hmm_inputs": hmm_inputs}):
+    kw = {"space": space, "run": run, "hmm_inputs": hmm_inputs}
+    if spawn:                    # fire and forget on the deployed app: survives this client exiting
+        deployed = modal.Function.from_name(APP_NAME, "fit")
+        for w in todo:
+            print(f"window {w}: spawned {deployed.spawn(w, **kw).object_id}")
+        print("check progress with --stage status; run --stage evaluate once every window is saved")
+        return
+    for w in fit.map(todo, kwargs=kw):
         print(f"window {w} done")
 
 

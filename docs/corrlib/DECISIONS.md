@@ -352,6 +352,19 @@ conflict.
     approximation that the final joint refit corrects. With λ_var = 0 nothing is stale and the
     schedule changes nothing (a test).
 
+49. **Grow the tree without the elastic net.** After item 48 the real trees still stopped at
+    1–3 leaves. The penalty sums the elastic net over leaves, so in the split gain every new leaf
+    pays a full N·λ‖β‖² (λ = 1e-3 during growth): on the real panel about 0.2% of a node's loss,
+    more than most splits gain. That is the objective's logic for a fixed tree, but it turns the
+    per-leaf net into a complexity cost during growth, where the inner-fold path already chooses
+    the size. The `leg2` space therefore grows at λ = 0 (`SearchSpace.split_lam`), keeps the
+    λ_var grid for the coupling, and tunes λ and ρ on the fixed tree in step 3 (the size scorer
+    still refits the leaves with the leaf λ). On the synthetic panel growth at λ = 0.01 stops at
+    4 and 1 leaves per state, at λ = 0 it reaches 15 and 25 (a test).
+    Runs: `modal run --detach` lost the 23-window fit when the local client was killed (the
+    parallel map was cancelled). `modal deploy` then `--stage fit --spawn` submits each window to
+    the deployed app and returns; the fits run on their own (`make modal-fit`).
+
 ## Further work
 
 - The spec's regime further work: forecasted month mix, soft memberships, other or several
