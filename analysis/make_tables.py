@@ -43,7 +43,8 @@ def main():
     full = oos_table(oos)
     write(out / "oos.tex", full,
           [("label", "Model", None), ("R2_EW_pct", f"{R2} EW (\\%)", "{:.2f}"),
-           ("R2_VW_pct", f"{R2} VW (\\%)", "{:.2f}"), ("DM_stat", "DM", "{:.2f}"), ("DM_p", "$p$ (HAC)", fmt_p),
+           ("R2_VW_pct", f"{R2} VW (\\%)", "{:.2f}"), ("R2_EW_LW_pct", "EW vs LW (\\%)", "{:.2f}"),
+           ("R2_VW_LW_pct", "VW vs LW (\\%)", "{:.2f}"), ("DM_stat", "DM", "{:.2f}"), ("DM_p", "$p$ (HAC)", fmt_p),
            ("BLT_DM_EW", "DM (BLT)", "{:.2f}"), ("BLT_DM_EW_p", "$p$ (BLT)", fmt_p), ("T", "$T$", "{:.0f}")],
           [model_notes(full["model"])] + OOS_NOTES)
     short = full[~full["model"].isin(["sector_block"])].copy()      # the short paper's table

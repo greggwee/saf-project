@@ -80,6 +80,10 @@ MODELS = {
                  "validation); a month is forecast by the model of its regime"),
     "hmm_leg2": ("HMM + Leg 2",
                  "best local linear model tree fitted separately within each HMM regime"),
+    "LW": ("LW shrinkage",
+           "this month's $k$-day realized correlation shrunk toward its cross-sectional mean, "
+           "$(1-\\delta)\\hat\\rho^{(k)}+\\delta\\bar\\rho^{(k)}$, with $k$ and $\\delta$ tuned on validation"),
+    "HAR": ("HAR", "pooled OLS on $\\mathrm{RC}^d,\\mathrm{RC}^w,\\mathrm{RC}^m$ (the first benchmark)"),
     "persistence": ("Persistence", "this month's realized correlation $\\mathrm{RC}^m$ as next month's forecast"),
     "sector_block": ("Sector block",
                      "average realized correlation of the pair's GICS sector pair over the train and "
@@ -120,11 +124,13 @@ def oos_table(oos):
     full = _order(oos[oos["period"] == "full"].copy())
     full["R2_EW_pct"] = 100 * full["R2_EW"]
     full["R2_VW_pct"] = 100 * full["R2_VW"]
+    for c in ("R2_EW_LW", "R2_VW_LW"):          # second benchmark (absent in older runs)
+        full[c + "_pct"] = 100 * full[c] if c in full else np.nan
     if "BLT_DM_EW_p" not in full:
         full["BLT_DM_EW_p"] = np.nan
     full["label"] = full["model"].map(model_label)
-    return full[["model", "label", "R2_EW_pct", "R2_VW_pct", "DM_stat", "DM_p", "BLT_DM_EW", "BLT_DM_EW_p",
-                 "T"]].reset_index(drop=True)
+    return full[["model", "label", "R2_EW_pct", "R2_VW_pct", "R2_EW_LW_pct", "R2_VW_LW_pct", "DM_stat", "DM_p",
+                 "BLT_DM_EW", "BLT_DM_EW_p", "T"]].reset_index(drop=True)
 
 
 OOS_NOTES = [
@@ -138,7 +144,8 @@ OOS_NOTES = [
     r" \emph{DM (BLT)}: BLT's cross-stock statistic (eq.~6): each stock's average pair loss difference, then a"
     r" $t$-statistic across stocks; positive means the model is better. \emph{$p$ (BLT)}: its one-sided normal"
     r" $p$-value; it treats stocks as independent and so overstates significance."
-    r" \emph{$T$}: number of out-of-sample (test) months.",
+    r" \emph{$T$}: number of out-of-sample (test) months."
+    r" \emph{vs LW}: the same $R^2_{\mathrm{rel}}$ with the LW-shrinkage benchmark in place of HAR.",
     DEF_PROJ,
 ]
 
