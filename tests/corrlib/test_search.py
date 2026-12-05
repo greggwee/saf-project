@@ -306,7 +306,7 @@ def test_leg2_space_grids():
     assert all(float(f"{v:.2g}") == v for v in sp.lam_var + sp.lam + sp.rho)      # 2 significant digits
     assert sp.leg1 == [] and sp.leg1_kinds == () and sp.link == ("tanh",) and sp.psd == (True,)
     assert sp.max_leaves == (1, 100, 500) and sp.min_leaf_pairs == (500,) and sp.max_train_pairs == 60_000
-    assert sp.max_path_evals == 60
+    assert sp.max_path_evals == 60 and sp.min_rel_gain == 1e-7 and sp.refresh_growth == 1.1
     assert sp.regime == ("off", "hmm2") and "leg1" not in sp.components and sp.penalized_splits
 
 

@@ -340,6 +340,18 @@ conflict.
     ceilings). λ_var = 0 is plain penalized CART (no coupling during growth), the reference that
     shows whether any split helps. The size scorer uses the same growth λ_var.
 
+48. **Let the penalized tree grow.** With the inner-fold path choosing the size, the growth
+    threshold `min_rel_gain` (a split must gain that share of its node's loss) only needs to
+    stop numerical noise. At the old 1e-4, real window-0 trees stopped at 1–12 leaves even at
+    growth λ_var = 0, so the path never saw larger trees. The `leg2` space sets it to 1e-7
+    (`SearchSpace.min_rel_gain`; the other spaces keep 1e-4). Growing to 100–500 leaves with
+    λ_var > 0 would re-score every leaf after every split (L² node evaluations), so a full
+    re-scoring now happens only when L has grown by 10% (`refresh_growth = 1.1`), the two new
+    children being scored at every split: L log L evaluations. Between full re-scorings the
+    other leaves' gains use a centre θ̄ and L′ that are slightly stale, another block-coordinate
+    approximation that the final joint refit corrects. With λ_var = 0 nothing is stale and the
+    schedule changes nothing (a test).
+
 ## Further work
 
 - The spec's regime further work: forecasted month mix, soft memberships, other or several

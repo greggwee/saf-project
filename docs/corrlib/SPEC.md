@@ -366,7 +366,7 @@ S is the soft-threshold operator. Every threshold of every split variable (31 bi
 
 replace (y, w) in A, b, yy. They are built once per node, not per candidate. The root's θ₀ is the penalized fit on Fisher-z statistics. The identity link is exact.
 
-*Growth.* Best-first: split the leaf with the largest gain, if it exceeds `min_rel_gain`·|V_P| and both children meet the size floors. A split moves c and L′, so every remaining leaf's best candidate is recomputed after each accepted split (from cached per-bin statistics; with λ^var = 0 nothing moves and only the two children are scored). Best-first growth then yields nested trees T₁ ⊂ T₂ ⊂ … ⊂ T_max, recorded by the index of the split that created each node's children.
+*Growth.* Best-first: split the leaf with the largest gain, if it exceeds `min_rel_gain`·|V_P| and both children meet the size floors. `min_rel_gain` is only a numerical floor when the size is chosen on the path (1e-7 in `leg2`; 1e-4, the old default, stopped real trees after one or two splits): growth runs to the ceiling and the inner-fold path picks the size. A split moves c and L′, so every remaining leaf's best candidate is recomputed after each accepted split (from cached per-bin statistics; with λ^var = 0 nothing moves and only the two children are scored). With `refresh_growth` = g > 1 (1.1 in `leg2`) the full re-scoring happens only when the number of leaves has grown by the factor g since the last one, and only the two new children are scored in between; the number of node evaluations then grows like L log L instead of L², which makes 500-leaf ceilings affordable. Best-first growth then yields nested trees T₁ ⊂ T₂ ⊂ … ⊂ T_max, recorded by the index of the split that created each node's children.
 
 *Size on the nested path.* For each size k, the k-leaf subtree's leaf map is scored on the inner walk-forward folds: `fit_leaves` with the shared penalty and the true link (no PSD) refitted on the fold's fitting rows (pairs subsampled as in the final fit), squared error on the checking rows; a leaf with no fitting rows in an early fold is predicted by the size-weighted θ̄ of the others. The tree keeps
 
@@ -600,6 +600,7 @@ Grouped as on the whiteboard: 1 = HMM, 2.1 = Leg 1 (tree models), 2.2 = Leg 2 (m
 | λ | **0** and 24 log-spaced values 1e-5 … 1e-1 (25) |
 | ρ (λ > 0 only) | 0, 0.04, …, 1 (26) |
 | Per-leaf (λ_l, ρ_l) | the same λ and ρ grids per leaf, within the per-leaf time budget |
+| Tree growth floor `min_rel_gain`; full re-scoring every ×`refresh_growth` leaves | 1e-7; 1.1 (fixed) |
 | λ^var of the tree growth (`split_lam_var`, penalized splits) | 0, 1e-3, 3e-3, 1e-2, 3e-2, 1e-1 (6; one tree each) |
 
 The joint grid has about 15,000 penalty settings, so the search is staged (coordinate search): 1. HMM on/off at λ = 1e-3, ρ = 0.5, one leaf; 2. tree on/off: one tree per max-leaves ceiling and per λ_var of growth in the CART grid {0, 1e-3, 3e-3, 1e-2, 3e-2, 1e-1} (`split_lam_var`), the best one then fixed; 3. sweeps of λ_var, then λ, then ρ over their whole grids, the others at the current best, twice; 4. per-leaf tuning on/off; 5. one-at-a-time ablation of hmm, tree, var, enet, per_leaf, then the selection rule below, counting only those five components.

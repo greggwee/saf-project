@@ -28,7 +28,9 @@ link is exact. Approximations: the other leaves and the centre are frozen while 
 (the final joint `fit_leaves` corrects it); for ρ > 0 every threshold is scored by the ρ = 0
 closed form and only the best `enet_shortlist` per node are re-scored by coordinate descent; the
 penalties are held fixed during growth. After every accepted split c and L′ change, so every
-leaf's best split is recomputed (from cached per-bin statistics). The size is then chosen on the
+leaf's best split is recomputed (from cached per-bin statistics); with `refresh_growth` > 1 only
+when the number of leaves has grown by that factor since the last full re-scoring (the two new
+children are always scored), which makes growth to hundreds of leaves affordable. The size is then chosen on the
 nested path T₁ ⊂ … ⊂ T_max (`_prune_by_scorer`): the fewest leaves whose inner-fold loss is
 within `cv_tol` of the minimum. No PSD constraint in the tree.
 """
@@ -140,11 +142,12 @@ class ModelTree:
     def __init__(self, max_leaves: int = 4, min_leaf_pairs: int = 1000, min_leaf_months: int = 12,
                  alpha: float = 1e-3, n_bins: int = 32, min_rel_gain: float = 1e-4, prune: bool = True,
                  penalty=None, link: str = "tanh", enet_shortlist: int = 5, cv_tol: float = 0.0,
-                 max_path_evals: int | None = None):
+                 max_path_evals: int | None = None, refresh_growth: float = 1.0):
         self.max_leaves, self.min_leaf_pairs, self.min_leaf_months = max_leaves, min_leaf_pairs, min_leaf_months
         self.alpha, self.n_bins, self.min_rel_gain, self.prune = alpha, n_bins, min_rel_gain, prune
         self.penalty, self.link, self.enet_shortlist, self.cv_tol = penalty, link, enet_shortlist, cv_tol
         self.max_path_evals = max_path_evals
+        self.refresh_growth = refresh_growth    # λ_var > 0: re-score every leaf when L grew by this factor
 
     # -------------------------------------------------------------- fit
     def fit(self, F, z, S, months, pairs, w, fold_weights=None, y=None, scorer=None) -> "ModelTree":
@@ -275,7 +278,8 @@ class ModelTree:
         root.theta = penalized_fit(*root.stats, self.N_, None, 0.0, lam, rho, theta0=th0)[1]
         self.nodes_ = {0: root}
         leaves = [0]
-        self._refresh(leaves)
+        self._refresh(leaves, leaves)
+        last_full = 1
         while len(leaves) < self.max_leaves:
             cands = [n for n in leaves if self.nodes_[n].best is not None]
             if not cands:
@@ -291,21 +295,23 @@ class ModelTree:
             node.step = len(leaves) - 1
             node.best, node.stats, node.cache = None, None, None
             leaves.remove(nid); leaves += [lid, rid]
-            if pen.lam_var:
-                self._refresh(leaves)                   # c and L′ changed: every candidate is stale
-            else:
-                self._refresh([lid, rid])               # μ = 0: other leaves' gains do not change
+            if pen.lam_var and len(leaves) >= self.refresh_growth * last_full:
+                self._refresh(leaves, leaves)           # c and L′ changed: every candidate is stale
+                last_full = len(leaves)
+            else:                                       # μ = 0: other gains do not change; λ_var > 0:
+                self._refresh([lid, rid], leaves)       # the others are re-scored on the next full refresh
         self.grown_leaves_ = len(leaves)
 
     def _center(self, leaves) -> np.ndarray:
         th = np.array([self.nodes_[n].theta for n in leaves])
         return theta_bar(th, [max(self.nodes_[n].n_w, 1e-12) for n in leaves])
 
-    def _refresh(self, leaves) -> None:
+    def _refresh(self, targets, leaves) -> None:
+        """Best split of each node in `targets` under the centre and L′ of the current `leaves`."""
         if len(leaves) >= self.max_leaves:
             return
         c, Lp = self._center(leaves), len(leaves) + 1
-        for n in leaves:
+        for n in targets:
             node = self.nodes_[n]
             node.best = self._best_penalized(node, c, Lp)
 
