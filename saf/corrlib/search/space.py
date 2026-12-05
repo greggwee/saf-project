@@ -255,7 +255,7 @@ class SearchSpace:
     # coordinate mode
     penalized_splits: bool = False          # every tree on the penalized split objective
     cv_tol: float = 0.0                     # tree size: fewest leaves within (1 + cv_tol) of the best path loss
-    split_lam_var: tuple = (0.0, 1e-3, 1e-2, 1e-1, 1.0, 10.0)   # λ_var grid of the tree growth (step 2)
+    split_lam_var: tuple = (0.0, 1e-3, 3e-3, 1e-2, 3e-2, 1e-1)  # λ_var grid of the tree growth (step 2), DECISIONS 47
     n_passes: int = 2                       # sweeps of (λ_var, λ, ρ)
     max_path_evals: int | None = None       # penalized trees: subtree sizes scored on the path (None: all)
 

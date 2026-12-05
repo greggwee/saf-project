@@ -321,7 +321,11 @@ conflict.
     the data's, so every child is pulled back to θ̄ and no gain clears `min_rel_gain`. The λ_var of
     the split search is now a hyperparameter of its own (`Config.split_lam_var`; the leaf fit
     keeps `lam_var`, swept afterwards on the fixed tree), searched in step 2 over
-    {0, 1e-3, 1e-2, 1e-1, 1, 10}: a coarse grid, because each value grows a tree (about 40–50 s
+    {0, 1e-3, 3e-3, 1e-2, 3e-2, 1e-1}. Scale: in a leaf with n_l ≈ N/L′ rows of standardised
+    features the data curvature is A ≈ N/L′, against the penalty's μ = 2Nλ_var/L′, so the pull
+    toward θ̄ is about μ/A ≈ 2λ_var. λ_var = 1 or 10 (a first grid) only blocks splits; below about
+    1e-3 (a pull under 0.2%) the growth is the same as at 0; the grid therefore covers pulls from
+    0.2% to 20%, in half-decade steps. It is coarse because each value grows a tree (about 40–50 s
     per tree and state on the real panel, so ~10–15 min per window with the 100- and 500-leaf
     ceilings). λ_var = 0 is plain penalized CART (no coupling during growth), the reference that
     shows whether any split helps. The size scorer uses the same growth λ_var.
