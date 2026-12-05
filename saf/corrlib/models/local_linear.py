@@ -58,7 +58,7 @@ class LocalLinearTree:
                  min_rel_gain: float = 1e-4, split_on: str = "features", psd: bool = False,
                  psd_max_assets: int | None = 150, psd_eps: float = 1e-6, psd_mu: float = 10.0,
                  psd_outer: int = 10, psd_tol: float = 1e-4, penalized_splits: bool = False,
-                 cv_tol: float = 0.0, enet_shortlist: int = 5):
+                 cv_tol: float = 0.0, enet_shortlist: int = 5, max_path_evals: int | None = None):
         if split_on not in SPLIT_ON:
             raise ValueError(f"split_on must be one of {SPLIT_ON}")
         self.max_leaves, self.min_leaf_pairs, self.min_leaf_months = max_leaves, min_leaf_pairs, min_leaf_months
@@ -72,6 +72,7 @@ class LocalLinearTree:
         self.split_on, self.psd, self.psd_max_assets, self.psd_eps = split_on, psd, psd_max_assets, psd_eps
         self.psd_mu, self.psd_outer, self.psd_tol = psd_mu, psd_outer, psd_tol
         self.penalized_splits, self.cv_tol, self.enet_shortlist = penalized_splits, cv_tol, enet_shortlist
+        self.max_path_evals = max_path_evals
 
     @property
     def convex(self) -> bool:
@@ -108,7 +109,9 @@ class LocalLinearTree:
         self.per_leaf_status_ = []
         self.psd_report_ = []
         deadline = None if self.per_leaf_budget_s is None else t0 + self.per_leaf_budget_s
+        self.tree_report_ = []
         for s in range(ctx.n_states):
+            t_state = time.perf_counter()
             ws = W[:, s]
             fw = [fc.weights(origin, target, s) for fc in ctx.folds]
             if partition is not None:
@@ -122,7 +125,8 @@ class LocalLinearTree:
                     tree = ModelTree(self.max_leaves, self.min_leaf_pairs, self.min_leaf_months,
                                      self.split_alpha, self.n_bins, self.min_rel_gain, self.prune,
                                      penalty=Penalty(self.lam_var, self.lam, self.rho), link=self.link,
-                                     enet_shortlist=self.enet_shortlist, cv_tol=self.cv_tol).fit(
+                                     enet_shortlist=self.enet_shortlist, cv_tol=self.cv_tol,
+                                     max_path_evals=self.max_path_evals).fit(
                         F[use], zt[use], S[use], target[use], pairs[use], ws[use], fwu, y=yv[use],
                         scorer=self._path_scorer(F[use], yv[use], pairs[use], fwu, s))
                 else:
@@ -132,6 +136,14 @@ class LocalLinearTree:
             else:
                 tree = SingleLeaf()
             trees.append(tree)
+            rep = {"state": s, **tree.report(), "reused": partition is not None}
+            self.tree_report_.append(rep)
+            if self.max_leaves > 1 and partition is None:
+                t_grow = time.perf_counter() - t_state
+                log.info("tree state %d (%s, max %d leaves): grown %d, kept %d%s in %.0f s", s, rep["split_rule"],
+                         self.max_leaves, rep["grown_leaves"], rep["leaves"],
+                         f"; path best k {rep['path_best_k']}, loss k=1 {rep['path_loss_1']:.6g}, "
+                         f"min {rep['path_loss_min']:.6g}" if "path_best_k" in rep else "", t_grow)
             L = tree.n_leaves
             leaf_all = tree.apply(S)
             rows = ws > 0

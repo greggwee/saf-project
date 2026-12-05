@@ -139,10 +139,12 @@ class ModelTree:
 
     def __init__(self, max_leaves: int = 4, min_leaf_pairs: int = 1000, min_leaf_months: int = 12,
                  alpha: float = 1e-3, n_bins: int = 32, min_rel_gain: float = 1e-4, prune: bool = True,
-                 penalty=None, link: str = "tanh", enet_shortlist: int = 5, cv_tol: float = 0.0):
+                 penalty=None, link: str = "tanh", enet_shortlist: int = 5, cv_tol: float = 0.0,
+                 max_path_evals: int | None = None):
         self.max_leaves, self.min_leaf_pairs, self.min_leaf_months = max_leaves, min_leaf_pairs, min_leaf_months
         self.alpha, self.n_bins, self.min_rel_gain, self.prune = alpha, n_bins, min_rel_gain, prune
         self.penalty, self.link, self.enet_shortlist, self.cv_tol = penalty, link, enet_shortlist, cv_tol
+        self.max_path_evals = max_path_evals
 
     # -------------------------------------------------------------- fit
     def fit(self, F, z, S, months, pairs, w, fold_weights=None, y=None, scorer=None) -> "ModelTree":
@@ -397,11 +399,24 @@ class ModelTree:
                 lid += 1
         return out
 
-    def _prune_by_scorer(self, scorer, tol: float = 0.0) -> None:
-        """loss[k] = scorer(leaf map of T_k, k) for k = 1..grown leaves; keep T_k* with
-        k* = min{k : loss[k] <= (1 + tol) · min loss} (fewest leaves within tol)."""
+    def path_sizes(self) -> np.ndarray:
+        """Subtree sizes k scored on the nested path: every k up to the grown size, or, above
+        `max_path_evals` sizes, every k up to half of that budget and log-spaced sizes beyond."""
         K = self.grown_leaves_
-        loss = np.array([scorer(self._leaf_map(k), k) for k in range(1, K + 1)], float)
+        m = self.max_path_evals
+        if m is None or K <= m:
+            return np.arange(1, K + 1)
+        head = max(m // 2, 1)
+        tail = np.geomspace(head + 1, K, m - head).round().astype(int)
+        return np.unique(np.r_[np.arange(1, head + 1), tail, K])
+
+    def _prune_by_scorer(self, scorer, tol: float = 0.0) -> None:
+        """loss[k] = scorer(leaf map of T_k, k) for the sizes of `path_sizes` (NaN for sizes not
+        scored); keep T_k* with k* = min{k : loss[k] <= (1 + tol) · min loss} (fewest leaves within tol)."""
+        K = self.grown_leaves_
+        loss = np.full(K, np.nan)
+        for k in self.path_sizes():
+            loss[k - 1] = scorer(self._leaf_map(k), int(k))
         self.cv_path_ = loss
         best = np.nanmin(loss)
         k_star = int(np.flatnonzero(loss <= (1.0 + tol) * best + 1e-12 * abs(best))[0]) + 1
@@ -459,6 +474,20 @@ class ModelTree:
     def n_leaves(self) -> int:
         return sum(n.is_leaf for n in self.nodes_.values())
 
+    def report(self) -> dict:
+        """Size diagnostics: grown leaves, kept leaves, split rule, and the inner-fold path
+        (sizes scored, their losses, the best size) when the size was chosen on the path."""
+        out = {"split_rule": "ridge-z" if self.penalty is None else "penalized", "max_leaves": self.max_leaves,
+               "grown_leaves": int(getattr(self, "grown_leaves_", self.n_leaves)), "leaves": self.n_leaves}
+        path = getattr(self, "cv_path_", None)
+        if path is not None:
+            ok = np.flatnonzero(np.isfinite(path))
+            out.update({"path_k": " ".join(str(k + 1) for k in ok),
+                        "path_loss": " ".join(f"{path[k]:.6g}" for k in ok),
+                        "path_best_k": int(ok[np.argmin(path[ok])]) + 1,
+                        "path_loss_1": float(path[0]), "path_loss_min": float(np.nanmin(path))})
+        return out
+
     def apply(self, S) -> np.ndarray:
         """Leaf index (0..L-1) of every row, from the split variables only."""
         S = np.asarray(S, float)
@@ -495,6 +524,9 @@ class SingleLeaf:
     n_leaves = 1
     nodes_: dict = {}
     grown_leaves_ = 1
+
+    def report(self) -> dict:
+        return {"split_rule": "none", "max_leaves": 1, "grown_leaves": 1, "leaves": 1}
 
     def apply(self, S) -> np.ndarray:
         return np.zeros(len(S), int)

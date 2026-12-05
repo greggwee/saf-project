@@ -249,3 +249,22 @@ def test_local_linear_tree_penalized_splits(synth):
     assert abs(root.thr - truth["threshold"]) <= 0.05 * truth["threshold"]
     assert m.partition_.trees[1].n_leaves == 1
     assert len(calm.cv_path_) == calm.grown_leaves_
+
+
+def test_path_sizes_and_report():
+    F, z, S, months, pairs, w, folds = _data()
+    pen = Penalty(0.0, 1e-4, 0.0)
+    t = ModelTree(max_leaves=12, min_leaf_pairs=5, min_leaf_months=5, penalty=pen, link="identity",
+                  max_path_evals=6, min_rel_gain=0.0)
+    seen = []
+
+    def scorer(leaf, k):
+        seen.append(k)
+        return abs(k - 4) + 1.0
+    t.fit(F, z, S, months, pairs, w, folds, y=z, scorer=scorer)
+    assert t.grown_leaves_ > 6
+    assert seen == sorted(set(seen)) and seen[:3] == [1, 2, 3] and seen[-1] == t.grown_leaves_ and len(seen) <= 7
+    assert np.isnan(t.cv_path_).sum() == t.grown_leaves_ - len(seen)
+    rep = t.report()
+    assert rep["leaves"] == t.n_leaves == 4 == rep["path_best_k"] and rep["grown_leaves"] == t.grown_leaves_
+    assert rep["split_rule"] == "penalized" and rep["path_k"].split()[0] == "1"
