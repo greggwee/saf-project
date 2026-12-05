@@ -5,4 +5,5 @@ pandas==2.2.3
 pandas_market_calendars==5.5.0
 scipy>=1.13,<2
 statsmodels>=0.14,<1
+pypdf==7.2.0
 -e .[evaluation,reports]
