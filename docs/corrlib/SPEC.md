@@ -346,6 +346,7 @@ n_l is the size of leaf l: its number of training rows (pair-months) within the 
 - The value-weighted (VW) version uses `corrforecast.evaluation.metrics.value_weights` (eq. 5); it is reported, but selection uses EW.
 - `report` breaks results down by regime, leaf, sector pair, window and BLT sub-period (`evaluation.subperiods`).
 - `write_corrforecast_predictions(out_dir)` writes the projected test predictions in `corrforecast`'s §5.4 format to corrlib's **own** folder (default `artifacts/corrlib/<run>/forecasts/predictions/year=<Y>/part-<YYYY-MM>.parquet`, one file per test block): `month, target_month, i, j, target, cap_i, cap_j, window` and one column per model. It never writes into the `corrforecast` run's folder. `corrforecast` reads the files through its `external` model type (`params.path` = `out_dir`). This way `corrforecast`'s `r2_table`, `dm_table` and applications (pairs trading, equity premium, risk targeting, GMV) run unchanged on corrlib's models.
+- **Second benchmark: LW-style shrinkage** (`models/shrinkage.py`, DECISIONS 44). Ŷ = (1 − δ)·ρ̂^(k) + δ·ρ̄^(k)_t, the pair's k-day realized correlation shrunk toward its cross-sectional mean of the month (the constant-correlation target of Ledoit and Wolf, 2004); k ∈ {1, 5, 21} from RC_d/w/m plus 10 … 252 days from `features/sample_corr/` when built, δ ∈ {0, 0.05, …, 1}, both tuned per window on the validation months by the Frobenius loss, then frozen for test. Every model gets a second R²_rel with LW in place of HAR (`R2_EW_LW`, `R2_VW_LW` in `oos.csv`; `r2_rel_lw` on validation). Selection still uses R²_rel against HAR (the ranking is the same).
 - Benchmarks reported alongside HAR: persistence (`RC_m`, this month's correlation), block constant correlation by sector pair, single-index model, and `corrforecast`'s SHAR, SHAR-F and LASSO forecasts read from the same run.
 
 ### significance/
@@ -446,7 +447,7 @@ Grouped as on the whiteboard: 1 = HMM, 2.1 = Leg 1 (tree models), 2.2 = Leg 2 (m
 | 2.2 Leg 2 | PSD constraint in training | True, **False** | either |
 | 2.2 Leg 2 | Leg on/off | on, **off** | same |
 
-**Leg 2 search (`leg2` space, `leg2_space()`, DECISIONS 42).** Leg 1 is off; link tanh, PSD constraint on, max leaves 100 (a ceiling: penalized splits and the inner-fold path decide the size), min leaf 500 pairs, 60,000 training pairs. Searched: HMM (off / hmm2, or more regimes with `--hmm-inputs`), tree on (100) / off (1), per-leaf tuning on / off, and three penalty grids, each rounded to 2 significant digits.
+**Leg 2 search (`leg2` space, `leg2_space()`, DECISIONS 42).** Leg 1 is off; link tanh, PSD constraint on, max leaves 100 or 500 (ceilings: penalized splits and the inner-fold path decide the size; DECISIONS 45), min leaf 500 pairs, 60,000 training pairs. Searched: HMM (off / hmm2, or more regimes with `--hmm-inputs`), tree on (100 or 500) / off (1), per-leaf tuning on / off, and three penalty grids, each rounded to 2 significant digits.
 
 | Parameter | Grid (`leg2`) |
 | --- | --- |

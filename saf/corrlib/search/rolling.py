@@ -53,6 +53,8 @@ class WindowResult:
     short_train: bool = False
     family_preds: dict = field(default_factory=dict)     # family -> projected test preds
     family_configs: dict = field(default_factory=dict)   # family -> Config
+    test_lw: pd.Series | None = None         # projected LW-shrinkage benchmark, (k, δ) tuned on validation
+    lw_params: dict = field(default_factory=dict)
 
 
 class RollingRunner:
@@ -131,8 +133,11 @@ class RollingRunner:
                 fam_cfg[name] = fc
                 families[name] = pred if fc == cfg and not self.refit else gs.forecast(fc, "test")
         short = (w.n_months.get("train") or p.config.train_months) < p.config.train_months
+        lw = project_predictions(gs.lw.predict(p.X[gs.te], gs.bench("test"))).rename("pred")
+        lw_params = {"window": w.window, "k": gs.lw.k_, "delta": gs.lw.delta_,
+                     "val_R2_vs_HAR": float(1.0 - gs.lw_loss.sum() / gs.har_loss.sum())}
         return WindowResult(w.window, res, cfg, pred, har, regime, leaf, pair_preds, coef, leafs, summary, short,
-                            families, fam_cfg)
+                            families, fam_cfg, lw, lw_params)
 
     @staticmethod
     def _best_where(gs: GridSearch, keep) -> Config | None:
@@ -168,6 +173,8 @@ class RollingRunner:
         pred = pd.concat([r.test_pred for r in self.results]).rename("corrlib")
         har = pd.concat([r.test_har for r in self.results]).rename("HAR")
         out = pd.concat([pred, har], axis=1)
+        if all(getattr(r, "test_lw", None) is not None for r in self.results):
+            out["LW"] = pd.concat([r.test_lw for r in self.results]).reindex(out.index)
         for name in FAMILIES:
             parts = [r.family_preds[name] for r in self.results if name in r.family_preds]
             if parts:
@@ -199,11 +206,22 @@ class RollingRunner:
         sub = subperiod_labels(preds.index, self.subperiods)
         loss = {c: monthly_loss(preds[c], y) for c in preds.columns}
         r2 = []
+        has_lw = "LW" in preds.columns
+
+        def vs_lw(c, m=slice(None)):
+            """R²_rel against the LW-shrinkage benchmark (EW, VW) on rows m."""
+            if not has_lw:
+                return {}
+            return {"R2_EW_LW": relative_r2(preds[c][m], preds["LW"][m], y[m]),
+                    "R2_VW_LW": relative_r2(preds[c][m], preds["LW"][m], y[m], vw[m]) if vw is not None else np.nan}
+        if has_lw:
+            r2.append({"model": "HAR", "period": "full", **vs_lw("HAR")})
         for c in preds.columns:
             if c == "HAR":
                 continue
             row = {"model": c, "period": "full", "R2_EW": relative_r2(preds[c], preds["HAR"], y),
-                   "R2_VW": relative_r2(preds[c], preds["HAR"], y, vw) if vw is not None else np.nan}
+                   "R2_VW": relative_r2(preds[c], preds["HAR"], y, vw) if vw is not None else np.nan,
+                   **vs_lw(c)}
             dm = diebold_mariano(loss[c], loss["HAR"])
             ew = cross_stock_dm(preds[c], preds["HAR"], y)
             vwd = cross_stock_dm(preds[c], preds["HAR"], y, vw) if vw is not None else np.nan
@@ -218,7 +236,8 @@ class RollingRunner:
                 if m.any() and per != "other":
                     r2.append({"model": c, "period": per,
                                "R2_EW": relative_r2(preds[c][m], preds["HAR"][m], y[m]),
-                               "R2_VW": relative_r2(preds[c][m], preds["HAR"][m], y[m], vw[m]) if vw is not None else np.nan})
+                               "R2_VW": relative_r2(preds[c][m], preds["HAR"][m], y[m], vw[m]) if vw is not None else np.nan,
+                               **vs_lw(c, m)})
         regime = pd.concat([r.test_regime for r in self.results]).reindex(preds.index)
         window = pd.Series(np.concatenate([[r.window] * len(r.test_pred) for r in self.results]),
                            index=pd.concat([r.test_pred for r in self.results]).index).reindex(preds.index)
@@ -249,6 +268,8 @@ class RollingRunner:
                                        "description": c.describe(),
                                        "val_R2": r.search.evaluated[c.key].r2}
                                       for r in self.results for k, c in r.family_configs.items()]),
+            "trees": pd.DataFrame([t for r in self.results for t in getattr(r.search, "trees", [])]),
+            "lw_benchmark": pd.DataFrame([r.lw_params for r in self.results if getattr(r, "lw_params", None)]),
             "notes": self._notes(),
             "monthly_loss": pd.DataFrame(loss).rename_axis("t").reset_index(),
             "regime_path": self.regime_path(),

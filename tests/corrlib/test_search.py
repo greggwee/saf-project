@@ -305,7 +305,8 @@ def test_leg2_space_grids():
     assert all(np.diff(g).min() > 0 for g in (sp.lam_var, sp.lam, sp.rho))
     assert all(float(f"{v:.2g}") == v for v in sp.lam_var + sp.lam + sp.rho)      # 2 significant digits
     assert sp.leg1 == [] and sp.leg1_kinds == () and sp.link == ("tanh",) and sp.psd == (True,)
-    assert sp.max_leaves == (1, 100) and sp.min_leaf_pairs == (500,) and sp.max_train_pairs == 60_000
+    assert sp.max_leaves == (1, 100, 500) and sp.min_leaf_pairs == (500,) and sp.max_train_pairs == 60_000
+    assert sp.max_path_evals == 60
     assert sp.regime == ("off", "hmm2") and "leg1" not in sp.components and sp.penalized_splits
 
 
@@ -367,3 +368,26 @@ def test_lam_var_is_irrelevant_without_the_tree():
     assert a.tree_key == a.with_(lam=1e-2, lam_var=5.0).tree_key != a.with_(penalized_splits=False).tree_key
     assert Config(max_leaves=1, penalized_splits=True).tree_key == Config(max_leaves=1).tree_key
     assert c.complexity_of(("hmm", "tree", "var", "enet", "per_leaf")) == 4
+
+
+def test_leg2_run_reports_both_benchmarks_blt_and_trees(small):
+    """One window of the leg2 search, evaluated: R² against HAR and against LW for every model,
+    the BLT lasso replication as a row, the tuned LW parameters and the tree size diagnostics."""
+    p, _ = small
+    runner = RollingRunner(p, _leg2_small(max_leaves=(1, 4, 8), max_path_evals=4), windows=[0]).run()
+    rep = runner.evaluate()
+    full = rep["oos"][rep["oos"]["period"] == "full"].set_index("model")
+    assert {"corrlib", "blt_lasso", "LW", "HAR"} <= set(full.index)
+    assert full[["R2_EW_LW", "R2_VW_LW"]].drop(index="LW").notna().all().all()
+    assert np.isclose(full.loc["LW", "R2_EW_LW"], 0.0) and np.isnan(full.loc["HAR", "R2_EW"])
+    y = p.y.reindex(runner.predictions().index)
+    pr = runner.predictions()
+    keep = y.notna()
+    sse = lambda c: float(((pr[c] - y)[keep] ** 2).sum())
+    assert np.isclose(full.loc["corrlib", "R2_EW_LW"], 1 - sse("corrlib") / sse("LW"))
+    lw = rep["lw_benchmark"]
+    assert len(lw) == 1 and lw["k"].iloc[0] in (1, 5, 21) and 0 <= lw["delta"].iloc[0] <= 1
+    trees = rep["trees"]
+    assert set(trees["max_leaves"]) == {4, 8} and (trees["leaves"] <= trees["grown_leaves"]).all()
+    t = runner.results[0].search.table
+    assert "r2_rel_lw" in t and (t.loc[t["max_leaves"] == 1, "leaves"].str.split("/").explode() == "1").all()

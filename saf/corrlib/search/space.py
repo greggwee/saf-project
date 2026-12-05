@@ -249,6 +249,7 @@ class SearchSpace:
     cv_tol: float = 0.0                     # tree size: fewest leaves within (1 + cv_tol) of the best path loss
     stage1_lam_var: float = 1.0             # λ_var while the tree is grown (step 2), before its sweep
     n_passes: int = 2                       # sweeps of (λ_var, λ, ρ)
+    max_path_evals: int | None = None       # penalized trees: subtree sizes scored on the path (None: all)
 
     def __post_init__(self):
         if self.mode not in ("grid", "random", "coordinate"):
@@ -305,13 +306,13 @@ LEG2_COMPONENTS = ("hmm", "tree", "var", "enet", "per_leaf")
 
 
 def leg2_space(**kw) -> SearchSpace:
-    """Leg 2 only: Leg 1 off, tanh link, PSD constraint, 100-leaf ceiling with 500-pair leaves
+    """Leg 2 only: Leg 1 off, tanh link, PSD constraint, 100- or 500-leaf ceilings with 500-pair leaves
     and penalized splits, 60,000 training pairs; searched: HMM, tree and per-leaf tuning on/off and
     λ_var, λ, ρ on their grids, by a staged coordinate search (grid.py)."""
-    base = dict(mode="coordinate", regime=("off", "hmm2"), leg1=[], leg1_kinds=(), max_leaves=(1, 100),
+    base = dict(mode="coordinate", regime=("off", "hmm2"), leg1=[], leg1_kinds=(), max_leaves=(1, 100, 500),
                 min_leaf_pairs=(500,), lam_var=LAM_VAR_GRID, lam=LAM_GRID, rho=RHO_GRID, link=("tanh",),
                 per_leaf=(False, True), psd=(True,), max_train_pairs=60_000, components=LEG2_COMPONENTS,
-                penalized_splits=True, stage1_lam=1e-3, stage1_rho=0.5, ablation="one_off")
+                penalized_splits=True, stage1_lam=1e-3, stage1_rho=0.5, ablation="one_off", max_path_evals=60)
     base.update(kw)
     return SearchSpace(**base)
 

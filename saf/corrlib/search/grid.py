@@ -44,6 +44,7 @@ from ..inputs.panel import Panel
 from ..inputs.windows import Window
 from ..models.har import HARModel
 from ..models.local_linear import LocalLinearTree
+from ..models.shrinkage import LWShrinkage
 from ..models.tree_leg import TreeLeg
 from ..regime.context import regime_context
 from ..significance.forecast import clark_west, loss_se
@@ -61,6 +62,8 @@ class Evaluated:
     loss: pd.Series | None = None          # monthly validation Frobenius loss
     pred: pd.Series | None = None          # projected validation predictions
     seconds: float = 0.0
+    r2_lw: float = float("nan")            # validation R² relative to the LW-shrinkage benchmark
+    leaves: str = ""                       # Leg 2 leaves kept per state, e.g. "37/1"
 
 
 @dataclass
@@ -73,6 +76,7 @@ class SearchResult:
     evaluated: dict = field(repr=False, default_factory=dict)
     har_loss: pd.Series | None = None
     per_leaf_status: list = field(default_factory=list)
+    trees: list = field(default_factory=list)      # one row per grown tree and state (size diagnostics)
 
 
 def switch_off(cfg: Config, comp: str) -> Config | None:
@@ -136,10 +140,17 @@ class GridSearch:
         self.leg2_seconds = 0.0
         self.per_leaf_seconds = 0.0
         self.per_leaf_status: list = []
+        self.trees: list = []
         har = HARModel(p.har_cols).fit(p.X[self.tr], p.y[self.tr])      # train only during validation
         self.har_val = project_predictions(har.predict(p.X[self.va]))
         self.y_val = p.y[self.va]
         self.har_loss = monthly_loss(self.har_val, self.y_val)
+        # second benchmark: LW-style shrinkage, (k, δ) tuned on these validation months
+        self.lw = LWShrinkage().tune(p.X[self.va], self.y_val, self.bench("val"))
+        self.lw_val = project_predictions(self.lw.predict(p.X[self.va], self.bench("val")))
+        self.lw_loss = monthly_loss(self.lw_val, self.y_val)
+        log.info("window %d: %s, validation R2 vs HAR %.4f", window.window, self.lw.label(),
+                 1.0 - self.lw_loss.sum() / self.har_loss.sum())
 
     # ---------------------------------------------------------------- caches
     def context(self, cfg: Config):
@@ -165,6 +176,11 @@ class GridSearch:
             return self._ctx[regime]
         return next((c for k, c in self._ctx.items() if k != "off"), None)
 
+    def bench(self, block):
+        """Benchmark-only inputs (SC_<k>) of a block's rows, or None."""
+        b = self.panel.bench
+        return None if b is None else b[{"train": self.tr, "val": self.va, "test": self.te}[block]]
+
     def _rows(self, block):
         m = {"train": self.tr, "val": self.va, "test": self.te}[block]
         p = self.panel
@@ -188,6 +204,7 @@ class GridSearch:
         if cfg.per_leaf:
             budget = max(sp.per_leaf_budget_frac * self.leg2_seconds - self.per_leaf_seconds, 0.0)
         model = LocalLinearTree(**cfg.leg2_kwargs(), per_leaf_budget_s=budget, cv_tol=sp.cv_tol,
+                                max_path_evals=sp.max_path_evals,
                                 lam_grid=sp.leg_lam_grid or sp.lam, rho_grid=sp.leg_rho_grid or sp.rho,
                                 max_train_pairs=sp.max_train_pairs, min_pairs_per_pool=sp.min_pairs_per_pool,
                                 seed=sp.seed)
@@ -200,6 +217,10 @@ class GridSearch:
             self.per_leaf_status.append((cfg.label(), model.per_leaf_status_))
         else:
             self.leg2_seconds += dt
+        if cfg.max_leaves > 1 and cfg.tree_key not in self._partitions:
+            for rep in model.tree_report_:
+                self.trees.append({"window": self.window.window, "regime": cfg.regime, "config": cfg.label(),
+                                   "seconds": dt, **rep})
         self._partitions.setdefault(cfg.tree_key, model.partition_)
         if model.convex:
             self.thetas_out[k] = model.theta_
@@ -237,6 +258,9 @@ class GridSearch:
         if cfg.regime != "off" and ctx.fallback:
             status = f"ok ({cfg.regime} fell back to {ctx.effective})"
         ev = Evaluated(cfg, stage, status, float(r2), loss, pred)
+        ev.r2_lw = float(1.0 - loss.sum() / self.lw_loss.sum())
+        if cfg.leg2:
+            ev.leaves = "/".join(str(r["leaves"]) for r in self.leg2(cfg).tree_report_)
         ev.seconds = time.perf_counter() - t0
         self.evaluated[cfg.key] = ev
         if self.verbose:
@@ -286,7 +310,7 @@ class GridSearch:
         selected = self._select(best_ev)
         ablation = self.ablation(final, selected)
         return SearchResult(self.window.window, self.table(selected), selected, best_ev.config, ablation,
-                            self.evaluated, self.har_loss, self.per_leaf_status)
+                            self.evaluated, self.har_loss, self.per_leaf_status, self.trees)
 
     def _hmm_grid(self, base: Config) -> list[Config]:
         return [base.with_(regime=r) for r in dict.fromkeys(("off", *self.space.regime))]
@@ -525,8 +549,9 @@ class GridSearch:
             c = e.config
             rows.append({"window": self.window.window, "stage": e.stage, "config": c.label(),
                          "description": c.describe(), "status": e.status,
-                         "r2_rel": e.r2, "se": self.se_r2(e, best) if e.status.startswith("ok") else np.nan,
-                         "complexity": c.complexity_of(self.space.components), "selected": c == selected,
+                         "r2_rel": e.r2, "r2_rel_lw": e.r2_lw, "se": self.se_r2(e, best) if e.status.startswith("ok") else np.nan,
+                         "leaves": e.leaves, "complexity": c.complexity_of(self.space.components),
+                         "selected": c == selected,
                          "seconds": e.seconds,
                          **hyperparameters(c), **{f"on_{k}": v for k, v in c.on().items()}})
         return pd.DataFrame(rows)

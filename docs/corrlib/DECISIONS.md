@@ -296,6 +296,25 @@ conflict.
     no fitting rows in an early fold is predicted by the size-weighted centre. The default
     (`penalized_splits=False`) is unchanged and reproduces the previous trees exactly.
 
+44. **LW-shrinkage benchmark.** HAR is a regression; a forecaster's natural non-regression
+    benchmark is a shrunk sample correlation matrix. We use Ledoit–Wolf's constant-correlation
+    target (the month's mean pair correlation) but tune the window k and the intensity δ on the
+    validation year with our own loss, instead of LW's analytic δ (which minimises a different,
+    covariance-scale loss). The sample correlations are the realized correlations of the last k
+    sessions (15-min plus overnight returns, `saf.sample_corr`), consistent with the features and
+    the target; k = 1, 5, 21 come free from RC_d/w/m and longer windows from the optional
+    `sample_corr` build. Tuning uses unprojected forecasts (a convex combination of a correlation
+    matrix and a constant-correlation matrix is already one); the reported forecasts are projected.
+    The BLT lasso replication (`blt_lasso` family, item 41) is evaluated in every search space,
+    including `leg2`, so the selected model, BLT and LW are compared on the same test rows.
+45. **Tree size diagnostics and a 500-leaf ceiling.** On the first real `leg2` window the 100-leaf
+    penalized tree scored exactly like one leaf. Every grown tree now logs, per state, its grown
+    size, the size kept on the inner-fold path, the best path size and the path losses
+    (`trees.csv`; `leaves` per configuration in `selection` tables). The `leg2` space adds a 500-leaf
+    ceiling next to 100 to see whether larger trees help; scoring all 500 subtree sizes would be
+    too slow, so the path scores every size up to 30 and 30 log-spaced sizes beyond
+    (`max_path_evals = 60`), and k* is the fewest leaves within `cv_tol` among the sizes scored.
+
 ## Further work
 
 - The spec's regime further work: forecasted month mix, soft memberships, other or several

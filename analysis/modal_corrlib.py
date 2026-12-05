@@ -11,6 +11,7 @@ Setup, once (local):
 
 Run:
   modal run analysis/modal_corrlib.py --stage inputs                  # ~15 min, -> /model_inputs
+  modal run analysis/modal_corrlib.py --stage samplecorr              # SC_<k> for the LW benchmark
   modal run analysis/modal_corrlib.py --stage windows                 # list the rolling windows
   modal run analysis/modal_corrlib.py --stage fit --window 0          # time one window first
   modal run --detach analysis/modal_corrlib.py --stage fit            # every window, in parallel
@@ -45,6 +46,7 @@ image = (
     .pip_install_from_requirements(str(root / "requirements-model.txt"))   # saf.corrlib's stack
     .add_local_dir(root / "saf", "/root/saf")
     .add_local_file(root / "data" / "scripts" / "build_model_inputs.py", "/root/data/scripts/build_model_inputs.py")
+    .add_local_file(root / "data" / "scripts" / "build_sample_corr.py", "/root/data/scripts/build_sample_corr.py")
     .add_local_file(root / "analysis" / "run_corrlib.py", "/root/analysis/run_corrlib.py")
 )
 app = modal.App(APP_NAME, image=image)
@@ -64,6 +66,15 @@ def build_inputs():
     """features/ -> model_inputs/ on the volume."""
     subprocess.run([sys.executable, "/root/data/scripts/build_model_inputs.py", "--features", FEATURES, "--out", INPUTS],
                    check=True, cwd="/root", env={**os.environ, "PYTHONPATH": "/root"})
+    vol.commit()
+
+
+@app.function(volumes={VOL: vol}, cpu=4, memory=65536, timeout=4 * 3600)
+def build_sample_corr():
+    """features/daily + model_inputs/pairs -> model_inputs/features/sample_corr (LW benchmark inputs)."""
+    vol.reload()
+    subprocess.run([sys.executable, "/root/data/scripts/build_sample_corr.py", "--features", FEATURES,
+                    "--inputs", INPUTS], check=True, cwd="/root", env={**os.environ, "PYTHONPATH": "/root"})
     vol.commit()
 
 
@@ -108,6 +119,10 @@ def main(stage: str = "fit", window: int = -1, space: str = "fast", run: str = "
         build_inputs.remote()
         print(f"model inputs written to {VOLUME_NAME}:/model_inputs")
         return
+    if stage == "samplecorr":
+        build_sample_corr.remote()
+        print(f"sample correlations written to {VOLUME_NAME}:/model_inputs/features/sample_corr")
+        return
     if stage == "windows":
         print(windows.remote()[1])
         return
@@ -121,7 +136,7 @@ def main(stage: str = "fit", window: int = -1, space: str = "fast", run: str = "
         print(f"{len(done & set(usable))}/{len(usable)} windows done; missing: {sorted(set(usable) - done)}")
         return
     if stage != "fit":
-        raise SystemExit(f"unknown stage {stage!r}: inputs, windows, fit, status, evaluate")
+        raise SystemExit(f"unknown stage {stage!r}: inputs, samplecorr, windows, fit, status, evaluate")
     todo = [window] if window >= 0 else windows.remote()[0]
     todo = [w for w in todo if force or w not in done]
     print(f"fitting windows {todo} with space={space!r}, hmm_inputs={hmm_inputs!r}, run={run!r}")
