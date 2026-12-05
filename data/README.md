@@ -93,3 +93,15 @@ used); download the public FRED series first with `python data/scripts/pull_fred
 `market_daily.parquet`; choose the HMM inputs with `python analysis/run_corrlib.py fit --hmm-inputs A,D,Fd`
 (sets in `saf/corrlib/regime/inputs.py`, rationale in `docs/corrlib/DECISIONS.md` 16a).
 
+### Sample correlations for the shrinkage benchmark
+
+```bash
+python data/scripts/build_sample_corr.py         # features/daily + model_inputs/pairs -> model_inputs/features/sample_corr/
+```
+
+`SC_<k>`, k in 10, 42, 63, 126, 252 trading days (`saf.sample_corr.SAMPLE_K`): each pair's realized
+correlation over the last k sessions up to the month's end, from the same daily blocks as the RC
+features (NaN with fewer than 60% of k common kept days). Only the LW-shrinkage benchmark reads them
+(`saf/corrlib/models/shrinkage.py`, DECISIONS 44); without the folder it uses RC_d, RC_w, RC_m. On Modal:
+`modal run analysis/modal_corrlib.py --stage samplecorr`.
+
