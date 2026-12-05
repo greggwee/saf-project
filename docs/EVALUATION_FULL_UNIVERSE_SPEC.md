@@ -29,9 +29,13 @@ Reversed duplicates, self-pairs, missing forecasts, invalid correlations, incons
 
 | Input | Required fields | Purpose |
 |---|---|---|
-| Native CRSP stock daily partitions, `crsp_dsf_v2_YYYY.parquet` | `dlycaldt`, `permno`, `dlyret`; price and event fields needed by the return-gap audit | Estimate causal benchmark correlations/volatility and value the stock portfolios |
-| CRSP S&P 500-universe daily index file, `crsp_dsp500_v2.parquet` | `caldt`, `vwretd` | Common session calendar and the market/cash test's market return |
+| Native CRSP stock daily partitions, `crsp_dsf_v2_YYYY.parquet` | `dlycaldt`, `permno`, `dlyret`, `dlyretx`, `dlyprc`, `dlycumfacpr` | Estimate causal benchmark correlations/volatility and validate cumulative-return valuation bridges |
+| CRSP S&P 500-universe daily index file, `crsp_dsp500_v2.parquet` | `caldt`, `vwretd`, `sprtrn` | Common session calendar and market/cash total-return proxy; `sprtrn` is retained separately as a price-only comparator |
+| Native monthly stock partitions, `crsp_msf_v2_YYYY.parquet` | `permno`, `mthcaldt`, `mthret` | Check that observed daily returns compound to the source monthly total return |
+| Native delisting file, `crsp_stkdelists.parquet` | `permno`, `deldlydt`, `delret`, `delistingdt`; optional action/payment/successor fields retained in audit | Confirm the already included final CIZ return before moving terminal holdings to cash |
 | Native monthly Fama–French factors | `date`, `mktrf`, `rf` | Part 2 excess-return outcome and realized risk-free cash return |
+
+The monthly stock and delisting files are needed to reproduce this run's verified accounting treatment. Without supporting proof, a missing held-stock return stops evaluation. The committed `data/universe/sp500_pit_identifiers_segments.csv` supplies the separate descriptive membership audit; its differences never screen the investment universe.
 
 All return fields are **decimal simple returns**: `0.01` means 1%. The native Fama–French data are already decimal and must not be divided by 100 again. `mktrf` is already an excess return. Its total market return, when required by an existing interface, is `mktrf + rf`.
 
@@ -201,7 +205,7 @@ Use each correlation forecast to build the lowest predicted variance portfolio o
 3. Estimate each stock's daily sample variance using its available observations in the last 252 common exchange sessions. Require at least 20 observations and a positive variance; otherwise use the median variance of adequately observed stocks in the same origin universe. Record every fallback.
 4. Annualize the common variance vector by multiplying by 252. Let `D` be the diagonal matrix of the resulting standard deviations. For each method, construct `covariance = D × correlation × D`.
 5. Apply any required symmetry/positive-semidefinite repair for optimization and record it. Direct forecast accuracy continues to score the original supplied forecasts, not their repaired portfolio versions.
-6. Solve `minimize w' covariance w`, subject to weights summing to 1 and `0 ≤ each stock weight ≤ 0.25`. These are fully invested, long-only portfolios with a 25% single-name cap. There is no expected-return input.
+6. Solve `minimize w' covariance w`, subject to weights summing to 1 and `0 ≤ each stock weight ≤ 0.25`. These are fully invested, long-only targets with a 25% single-name cap at rebalancing; subsequent market moves can make realized weights drift. There is no expected-return input.
 7. Build an equal-weight portfolio using the same monthly universe.
 8. Separately construct two hindsight oracles:
    - `oracle_correlation`: use the supplied next-month intraday `target` correlations, fill absent cells with the causal shrinkage matrix, apply the same correlation repair, and combine with the **same past-estimated stock volatilities** as the tradable methods. This isolates the benefit of knowing the later realized correlation label.
@@ -244,6 +248,7 @@ Keep the archive and return data outside version control. Use a fresh output fol
 | 3: market/cash strategy | `market_decisions.csv`, `market_daily.csv`, `market_summary.csv` |
 | 4: stock GMV portfolios | `gmv_targets.csv`, `gmv_daily.csv`, `gmv_summary.csv`, `covariance_diagnostics.csv`, `optimizer_certificates.csv` |
 | Common universe/risk/accounting audit | `universe_coverage.csv`, `risk_input_diagnostics.csv`, `source_accounting_events.csv`, `portfolio_accounting_events.csv` |
+| Descriptive upstream membership audit | `universe_selection_monthly.csv`, `universe_selection_exceptions.csv`; summary inside manifest when repository membership reference is available |
 | Provenance/settings | `manifest.json` |
 
 The manifest records configuration, models/benchmark, date coverage, actual minimum/maximum stock count, matrix-fill and variance-prior counts, accounting assumptions, source hashes, evaluation-code hashes, and the Git revision/working-copy status. Keep it with any tables used in the report. The `--pdf` argument selects the separate readable PDF destination.
