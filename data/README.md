@@ -93,6 +93,21 @@ used); download the public FRED series first with `python data/scripts/pull_fred
 `market_daily.parquet`; choose the HMM inputs with `python analysis/run_corrlib.py fit --hmm-inputs A,D,Fd`
 (sets in `saf/corrlib/regime/inputs.py`, rationale in `docs/corrlib/DECISIONS.md` 16a).
 
+### Denoised features (Leg 2's alternative feature set)
+
+```bash
+python data/scripts/build_denoised.py            # features/daily -> features/denoised_bmn/ -> model_inputs/features/denoised/
+```
+
+Three stages, each resumable: (1) BMN factor RCov (Bollerslev, Meddahi & Nyawa 2019, the 15-min path
+of `feature/denoising-pit`'s `bmn_factor`) for every day of every return block, one
+`denoised_bmn/daily/YYYY-MM.npz` per month on that month's stocks (`saf.denoise`); (2) the 25 features
+rebuilt from those daily covariances with the raw build's horizons, weights, sector means and FRC, on
+exactly the raw `pairs_YYYY-MM.parquet` rows (the semicovariance features stay raw); (3) the same under
+corrlib's names in `model_inputs/features/denoised/`, which the loader reads as `Panel.Xd`. Only the
+daily blocks and `chars_*.parquet` are needed (no TAQ, WRDS or corrforecast). `--estimator rcov`
+reproduces the raw features (a check). On Modal: `modal run analysis/modal_corrlib.py --stage denoise`.
+
 ### Sample correlations for the shrinkage benchmark
 
 ```bash

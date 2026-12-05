@@ -80,6 +80,9 @@ MODELS = {
                  "validation); a month is forecast by the model of its regime"),
     "hmm_leg2": ("HMM + Leg 2",
                  "best local linear model tree fitted separately within each HMM regime"),
+    "leg2_denoised": ("Leg 2, denoised features",
+                      "best local linear model tree fitted on the 25 features rebuilt from BMN-denoised daily "
+                      "covariances (Bollerslev, Meddahi and Nyawa, 2019); same rows and target as the raw models"),
     "LW": ("LW shrinkage",
            "this month's $k$-day realized correlation shrunk toward its cross-sectional mean, "
            "$(1-\\delta)\\hat\\rho^{(k)}+\\delta\\bar\\rho^{(k)}$, with $k$ and $\\delta$ tuned on validation"),
@@ -164,7 +167,7 @@ OOS_SHORT_NOTES = [
 
 ABLATION_SHORT_LABELS = {"hmm": "HMM regimes", "tree": "Feature-space tree", "var": "Cross-leaf shrinkage",
                          "enet": "Elastic net", "link": "tanh link", "per_leaf": "Per-leaf tuning",
-                         "psd": "PSD constraint", "leg1": "Leg 1 (GBT/RF)", "leg2": "Leg 2 (local linear)"}
+                         "psd": "PSD constraint", "denoised": "Denoised features", "leg1": "Leg 1 (GBT/RF)", "leg2": "Leg 2 (local linear)"}
 
 ABLATION_SHORT_NOTES = [
     r"\textbf{Columns.} \emph{Gain}: best validation $R^2_{\mathrm{rel}}$ with the component on minus with it"
@@ -246,6 +249,44 @@ ABLATION_NOTES = [
 ]
 
 
+def tree_table(trees):
+    """``trees.csv`` summarised per (max leaves, growth λ_var): windows, median grown and kept
+    leaves over windows and states, share of grown trees keeping more than one leaf."""
+    t = trees.copy()
+    t["growth"] = t["config"].str.extract(r"pen-splits\(var=([^)]*)\)")[0].fillna("-")
+    g = t.groupby(["max_leaves", "growth"], sort=True)
+    out = pd.DataFrame({"windows": g["window"].nunique(), "grown_median": g["grown_leaves"].median(),
+                        "kept_median": g["leaves"].median(), "kept_max": g["leaves"].max(),
+                        "share_split": g["leaves"].apply(lambda x: float((x > 1).mean()))}).reset_index()
+    return out
+
+
+TREE_NOTES = [
+    r"\textbf{Rows.} One per tree ceiling (max.\ leaves) and $\lambda^{\mathrm{var}}$ used while growing the"
+    r" tree (penalized splits), over every window and HMM state where that tree was grown.",
+    r"\textbf{Columns.} \emph{Grown}: leaves reached by best-first growth (median). \emph{Kept}: leaves of the"
+    r" subtree chosen by the inner-fold loss on the nested path (median and maximum). \emph{Split}: share of"
+    r" trees that keep more than one leaf.",
+]
+
+
+def lw_table(lw):
+    """``lw_benchmark.csv``: per window the tuned window k (trading days), shrinkage δ and LW's
+    validation R²_rel against HAR (%)."""
+    out = lw.copy()
+    out["val_R2_pct"] = 100 * out["val_R2_vs_HAR"]
+    return out
+
+
+LW_NOTES = [
+    r"\textbf{LW shrinkage benchmark.} $\hat Y=(1-\delta)\hat\rho^{(k)}+\delta\bar\rho^{(k)}$: the pair's realized"
+    r" correlation over the last $k$ trading days shrunk toward that month's mean pair correlation; $k$ and"
+    r" $\delta$ are chosen on each window's validation year by the Frobenius loss.",
+    r"\textbf{Columns.} \emph{$k$}: window in trading days. \emph{$\delta$}: shrinkage intensity."
+    r" \emph{Val.\ $R^2_{\mathrm{rel}}$}: LW's validation $R^2_{\mathrm{rel}}$ against HAR (\%).",
+]
+
+
 def hyperparameter_table(hp):
     """``hyperparameters.csv`` with R² in %."""
     out = hp.copy()
@@ -271,6 +312,8 @@ HYPERPARAMETERS = {
     "link": "Link function",
     "per_leaf": "Per-leaf penalty tuning",
     "psd": "PSD constraint in training",
+    "split_lam_var": "Tree growth lambda_var (penalized splits)",
+    "features": "Leg 2 feature set (raw, denoised)",
 }
 
 HYPERPARAMETER_NOTES = [

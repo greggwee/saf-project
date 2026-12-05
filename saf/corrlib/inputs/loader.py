@@ -6,6 +6,8 @@ Reads, never computes:
   features/market_daily.parquet          daily HMM input M
   features/labels.parquet                label intervals per target month
   features/sample_corr/year=<Y>/         optional SC_<k> sample correlations (benchmark inputs only)
+  features/denoised/year=<Y>/            optional 25 features from denoised daily covariances (Leg 2's
+                                         alternative feature set, data/scripts/build_denoised.py)
   forecasts/splits.json                  rolling windows (optional; built here if absent)
 """
 from __future__ import annotations
@@ -51,12 +53,29 @@ def read_bench(features_dir: Path, idx: pd.MultiIndex) -> pd.DataFrame | None:
     d = features_dir / "sample_corr"
     if not d.exists():
         return None
-    df = ds.dataset(d, format="parquet", partitioning="hive").to_table().to_pandas()
+    df = ds.dataset(d, format="parquet", partitioning="hive", exclude_invalid_files=True).to_table().to_pandas()
     df = df.drop(columns=[c for c in ("year",) if c in df.columns])
     df["month"] = pd.to_datetime(df["month"]).astype("datetime64[ns]")
     df = df.set_index(pd.MultiIndex.from_arrays([df.pop("month"), df.pop("i").astype(np.int64),
                                                  df.pop("j").astype(np.int64)], names=["t", "i", "j"]))
     return df.astype(np.float64).reindex(idx)
+
+
+def read_denoised(features_dir: Path, X: pd.DataFrame) -> tuple[pd.DataFrame | None, int]:
+    """The denoised feature set of `features/denoised/` aligned to the rows and columns of X, or
+    (None, 0) if absent. A value the denoised build could not compute (a stock the estimator dropped
+    on too many days) takes the raw feature's value; their number is returned."""
+    d = features_dir / "denoised"
+    if not d.exists():
+        return None, 0
+    df = ds.dataset(d, format="parquet", partitioning="hive", exclude_invalid_files=True).to_table().to_pandas()
+    df["month"] = pd.to_datetime(df["month"]).astype("datetime64[ns]")
+    idx = pd.MultiIndex.from_arrays([df["month"], df["i"].astype(np.int64), df["j"].astype(np.int64)],
+                                    names=["t", "i", "j"])
+    Xd = pd.DataFrame(df[list(X.columns)].to_numpy(np.float64), index=idx, columns=X.columns).reindex(X.index)
+    miss = Xd.isna().to_numpy()
+    Xd = Xd.where(~miss, X)
+    return Xd, int(miss.sum())
 
 
 def windows_from_splits(splits: dict) -> tuple[list[Window], RollingConfig]:
@@ -135,6 +154,9 @@ def from_corrforecast(run_dir, windows: list[int] | None = None, validate: bool 
         keep += [c for c in E.columns if c != "date" and c not in keep]
     panel = Panel(X=X, y=y, Z=Z, M=M[[c for c in keep if c in M.columns]],
                   windows=wins, labels=labels, caps=caps, config=cfg, bench=read_bench(fdir, idx))
+    Xd, n_filled = read_denoised(fdir, X)
+    panel.Xd = Xd
+    panel.meta["n_denoised_values_filled_raw"] = n_filled
     test_months = np.concatenate([w.months("test") for w in wins if w.usable]) if any(w.usable for w in wins)         else np.array([], np.int64)
     panel.meta["n_test_rows_nan_target"] = int(np.isin(nan_target_months, test_months).sum())
     if validate:

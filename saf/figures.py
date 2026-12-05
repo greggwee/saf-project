@@ -19,7 +19,9 @@ from saf.report import MODELS, model_label  # noqa: E402
 #: Fixed categorical order (validated reference palette, light surface); a series keeps its
 #: colour in every figure.
 SERIES = {"corrlib": "#2a78d6", "blt_lasso": "#eb6834", "hmm_leg2": "#1baf7a", "leg2_no_regime": "#6250d6",
-          "hmm_leg1": "#eda100", "leg1_no_regime": "#e87ba4", "persistence": "#008300", "sector_block": "#e34948"}
+          "hmm_leg1": "#eda100", "leg1_no_regime": "#e87ba4", "persistence": "#008300", "leg2_denoised": "#e34948"}
+#: Benchmarks drawn as reference lines in ink (dashed), not as categorical series.
+BENCHMARK_STYLE = {"LW": dict(color="#52514e", linestyle="--", linewidth=1.2)}
 INK, INK2, GRID, SURFACE = "#0b0b0b", "#52514e", "#e4e3df", "#fcfcfb"
 
 COMPONENT_ROWS = [("hmm", "HMM regimes"), ("tree", "Model tree"), ("var", "Cross-leaf shrink"),
@@ -97,31 +99,52 @@ def selection_figure(sel: pd.DataFrame, families: pd.DataFrame | None = None,
     return fig
 
 
+def _r2_panel(ax, labels, vals, pvals, xlabel, title):
+    y = np.arange(len(vals))
+    ok = np.isfinite(vals)
+    ax.barh(y[ok], vals[ok], height=0.6, color=SERIES["corrlib"])
+    ax.axvline(0, color=INK2, linewidth=0.8)
+    ax.set_yticks(y, labels)
+    ax.grid(axis="y", visible=False)
+    span = np.nanmax(np.abs(vals)) if ok.any() else 1.0
+    for yi, v, p in zip(y, vals, pvals):
+        if not np.isfinite(v):
+            ax.text(0.02 * span, yi, "benchmark", va="center", ha="left", fontsize=7, color=INK2)
+            continue
+        txt = f"{v:.1f}%" + (f"  (p={p:.2f})" if p is not None and np.isfinite(p) else "")
+        ax.text(max(v, 0) + 0.02 * span, yi, txt, va="center", ha="left", fontsize=8, color=INK)
+    ax.set_xlim(-1.05 * span if (vals[ok] < 0).any() else 0, 1.55 * span)
+    ax.set_xlabel(xlabel, fontsize=8)
+    ax.set_title(title, fontsize=9)
+
+
 def oos_figure(oos: pd.DataFrame):
-    """Full-sample out-of-sample R²_rel (EW) per model, with the one-sided DM p-value."""
+    """Full-sample out-of-sample R²_rel (EW) per model against HAR (with the one-sided DM p-value)
+    and, when the run has it, against the LW-shrinkage benchmark (a second panel, same rows)."""
     _style()
     full = oos[oos["period"] == "full"].copy()
     rank = {k: i for i, k in enumerate(MODELS)}
     full = full.assign(o=full["model"].map(lambda m: rank.get(m, 99))).sort_values("o", ascending=False)
-    fig, ax = plt.subplots(figsize=(7.2, 0.45 * len(full) + 1.2))
-    y = np.arange(len(full))
-    vals = 100 * full["R2_EW"].to_numpy()
-    ax.barh(y, vals, height=0.6, color=SERIES["corrlib"])
-    ax.axvline(0, color=INK2, linewidth=0.8)
-    ax.set_yticks(y, [model_label(m) for m in full["model"]])
-    ax.grid(axis="y", visible=False)
-    span = np.nanmax(np.abs(vals)) if len(vals) else 1
-    for yi, v, p in zip(y, vals, full["DM_p"]):
-        txt = f"{v:.1f}%" + (f"  (p={p:.2f})" if np.isfinite(p) else "")
-        ax.text(max(v, 0) + 0.02 * span, yi, txt, va="center", ha="left", fontsize=8, color=INK)
-    ax.set_xlim(-1.05 * span if (vals < 0).any() else 0, 1.45 * span)
-    ax.set_xlabel("Out-of-sample $R^2_{rel}$ vs HAR, equal-weighted (%); p = one-sided Diebold-Mariano")
-    ax.set_title("Out-of-sample accuracy against HAR, all test months")
+    has_lw = "R2_EW_LW" in full and full["R2_EW_LW"].notna().any()
+    if not has_lw:
+        full = full[full["R2_EW"].notna()]
+    labels = [model_label(m) for m in full["model"]]
+    ncol = 2 if has_lw else 1
+    fig, axes = plt.subplots(1, ncol, figsize=(7.2 if ncol == 1 else 9.6, 0.45 * len(full) + 1.3),
+                             sharey=True, squeeze=False)
+    _r2_panel(axes[0, 0], labels, 100 * full["R2_EW"].to_numpy(dtype=float), full["DM_p"].to_numpy(dtype=float),
+              "$R^2_{rel}$ vs HAR, EW (%); p = one-sided Diebold-Mariano", "Against HAR")
+    if has_lw:
+        _r2_panel(axes[0, 1], labels, 100 * full["R2_EW_LW"].to_numpy(dtype=float), [None] * len(full),
+                  "$R^2_{rel}$ vs LW shrinkage, EW (%)", "Against LW shrinkage")
+    fig.suptitle("Out-of-sample accuracy, all test months", x=0.01, ha="left", fontsize=10, fontweight="bold",
+                 color=INK)
     fig.tight_layout()
     return fig
 
 
-def cumulative_loss_figure(monthly: pd.DataFrame, models=("corrlib", "blt_lasso", "hmm_leg2", "leg2_no_regime")):
+def cumulative_loss_figure(monthly: pd.DataFrame,
+                           models=("corrlib", "blt_lasso", "hmm_leg2", "leg2_no_regime", "leg2_denoised", "LW")):
     """Cumulative monthly Frobenius-loss gain over HAR: Σ_s≤t (loss_HAR,s − loss_model,s).
     Rising = the model beats HAR that month."""
     _style()
@@ -134,7 +157,8 @@ def cumulative_loss_figure(monthly: pd.DataFrame, models=("corrlib", "blt_lasso"
         if k not in m:
             continue
         c = (m["HAR"] - m[k]).cumsum().to_numpy()
-        ax.plot(t.to_timestamp(), c, color=SERIES.get(k, INK), label=model_label(k))
+        style = BENCHMARK_STYLE.get(k, dict(color=SERIES.get(k, INK)))
+        ax.plot(t.to_timestamp(), c, label=model_label(k), **style)
         ends.append([c[-1], model_label(k)])
     lo, hi = ax.get_ylim()
     gap = 0.06 * (hi - lo)                                   # keep end labels apart
@@ -153,8 +177,9 @@ def cumulative_loss_figure(monthly: pd.DataFrame, models=("corrlib", "blt_lasso"
     return fig
 
 
-HP_PANELS = [("K", "HMM states K"), ("max_leaves", "Leg 2 leaves"), ("lam", "Elastic-net λ"),
-             ("lam_var", "Cross-leaf λ_var"), ("link", "Link"), ("psd", "PSD constraint")]
+HP_PANELS = [("K", "HMM states K"), ("max_leaves", "Leg 2 leaves"), ("split_lam_var", "Tree growth λ_var"),
+             ("lam_var", "Cross-leaf λ_var"), ("lam", "Elastic-net λ"), ("rho", "Elastic-net mix ρ"),
+             ("features", "Leg 2 features"), ("link", "Link"), ("psd", "PSD constraint")]
 
 
 def hyperparameter_figure(hp: pd.DataFrame):
@@ -186,5 +211,42 @@ def hyperparameter_figure(hp: pd.DataFrame):
     fig.supxlabel("Gap to the window's best validation $R^2_{rel}$ (percentage points); sel. = share of windows "
                   "selecting the value", fontsize=8, color=INK2)
     fig.suptitle("Hyperparameter relevance", x=0.01, ha="left", fontsize=10, fontweight="bold", color=INK)
+    fig.tight_layout()
+    return fig
+
+
+def tree_size_figure(trees: pd.DataFrame):
+    """Leaves grown (hollow) and kept on the inner-fold path (filled), median over windows and HMM
+    states, per λ_var of the tree growth; one panel per leaf ceiling. Whiskers: 10th-90th
+    percentile of the kept size. Read from ``trees.csv``."""
+    _style()
+    t = trees.copy()
+    t["growth"] = t["config"].str.extract(r"pen-splits\(var=([^)]*)\)")[0]
+    t = t[t["growth"].notna()]
+    caps = sorted(t["max_leaves"].unique())
+    fig, axes = plt.subplots(1, max(len(caps), 1), figsize=(7.2, 2.8), sharey=True, squeeze=False)
+    for ax, cap in zip(axes.ravel(), caps):
+        d = t[t["max_leaves"] == cap]
+        order = sorted(d["growth"].unique(), key=float)
+        x = np.arange(len(order))
+        g = d.groupby("growth")
+        grown = g["grown_leaves"].median().reindex(order).to_numpy(float)
+        kept = g["leaves"].median().reindex(order).to_numpy(float)
+        lo = g["leaves"].quantile(0.1).reindex(order).to_numpy(float)
+        hi = g["leaves"].quantile(0.9).reindex(order).to_numpy(float)
+        ax.vlines(x, lo, hi, color=SERIES["corrlib"], linewidth=1.5, alpha=0.6)
+        ax.plot(x, grown, "o", markersize=8, markerfacecolor=SURFACE, markeredgecolor=SERIES["corrlib"],
+                markeredgewidth=1.5, linestyle="none", label="grown (median)")
+        ax.plot(x, kept, "o", markersize=8, color=SERIES["corrlib"], linestyle="none",
+                label="kept on the inner-fold path (median, 10-90%)")
+        ax.set_xticks(x, order)
+        ax.set_yscale("log")
+        ax.set_xlabel("λ_var of the tree growth", fontsize=8)
+        ax.set_title(f"ceiling {int(cap)} leaves", fontsize=9)
+        ax.grid(axis="x", visible=False)
+    axes[0, 0].set_ylabel("leaves per state")
+    axes[0, 0].legend(loc="upper right", fontsize=7)
+    fig.suptitle("Penalized trees: size grown and kept", x=0.01, ha="left", fontsize=10, fontweight="bold",
+                 color=INK)
     fig.tight_layout()
     return fig

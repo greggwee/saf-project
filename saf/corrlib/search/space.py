@@ -23,8 +23,11 @@ import numpy as np
 
 from ..regime.hmm import n_states_of
 
+#: Leg 2 feature sets: the 25 raw features, or the same features from denoised daily covariances.
+FEATURE_SETS = ("raw", "denoised")
+
 #: Components that can be switched off, for ablation and the "simplest" rule.
-COMPONENTS = ("hmm", "tree", "var", "enet", "link", "per_leaf", "psd", "leg1", "leg2")
+COMPONENTS = ("hmm", "tree", "var", "enet", "link", "per_leaf", "psd", "denoised", "leg1", "leg2")
 
 #: One line per component, for the tables (what "on" means).
 COMPONENT_LABELS = {
@@ -35,6 +38,7 @@ COMPONENT_LABELS = {
     "link": "tanh link (off: identity)",
     "per_leaf": "Per-leaf elastic-net tuning",
     "psd": "PSD constraint in training",
+    "denoised": "Leg 2 on denoised features (BMN daily covariances)",
     "leg1": "Leg 1: tree ensemble (GBT or RF)",
     "leg2": "Leg 2: local linear model tree",
 }
@@ -60,12 +64,15 @@ class Config:
     per_leaf: bool = False
     psd: bool = False                       # PSD constraint on the training matrices
     penalized_splits: bool = False          # tree splits on the penalized objective (grouping/tree.py)
+    features: str = "raw"                   # Leg 2's feature set: raw | denoised (Panel.Xd)
     split_lam_var: float | None = None      # λ_var in the penalized split search (None: lam_var)
 
     def __post_init__(self):
         if self.leg1 == "off" and not self.leg2:
             raise ValueError("at least one leg must be on")
         n_states_of(self.regime)            # validates the name
+        if self.features not in FEATURE_SETS:
+            raise ValueError(f"features must be one of {FEATURE_SETS}")
 
     @property
     def n_states(self) -> int:
@@ -82,10 +89,11 @@ class Config:
 
     @property
     def tree_key(self) -> tuple:
+        src = () if self.features == "raw" else (self.features,)
         if self.max_leaves <= 1:
-            return (self.regime_key, 1, 0)
+            return (self.regime_key, 1, 0) + src
         rule = ("penalized", float(self.growth_lam_var)) if self.penalized_splits else ()
-        return (self.regime_key, self.max_leaves, self.min_leaf_pairs) + rule
+        return (self.regime_key, self.max_leaves, self.min_leaf_pairs) + rule + src
 
     @property
     def leg2_key(self) -> tuple | None:
@@ -115,6 +123,7 @@ class Config:
                 "link": l2 and self.link == "tanh",
                 "per_leaf": l2 and self.per_leaf,
                 "psd": l2 and self.psd,
+                "denoised": l2 and self.features == "denoised",
                 "leg1": self.leg1 != "off",
                 "leg2": l2}
 
@@ -145,7 +154,8 @@ class Config:
                          + (f",pen-splits(var={self.growth_lam_var:g})" if self.penalized_splits and self.max_leaves > 1
                             else "")
                          + f",var={self.lam_var:g},lam={self.lam:g},rho={self.rho:g},{self.link}"
-                         + (",per-leaf" if self.per_leaf else "") + (",psd" if self.psd else "") + "]")
+                         + (",per-leaf" if self.per_leaf else "") + (",psd" if self.psd else "")
+                         + (",denoised" if self.features == "denoised" else "") + "]")
         return " ".join(parts)
 
     def describe(self) -> str:
@@ -172,6 +182,8 @@ class Config:
                 bits.append("per-leaf")
             if self.psd:
                 bits.append("PSD")
+            if self.features == "denoised":
+                bits.append("denoised features")
             parts.append("local linear (" + ", ".join(bits) + ")")
         return "; ".join(parts)
 
@@ -257,6 +269,7 @@ class SearchSpace:
     cv_tol: float = 0.0                     # tree size: fewest leaves within (1 + cv_tol) of the best path loss
     split_lam_var: tuple = (0.0, 1e-3, 3e-3, 1e-2, 3e-2, 1e-1)  # λ_var grid of the tree growth (step 2), DECISIONS 47
     n_passes: int = 2                       # sweeps of (λ_var, λ, ρ)
+    features: tuple = ("raw",)              # Leg 2 feature sets compared (coordinate mode, after the HMM)
     max_path_evals: int | None = None       # penalized trees: subtree sizes scored on the path (None: all)
     min_rel_gain: float = 1e-4              # tree growth: a split must gain this share of its node's loss
     refresh_growth: float = 1.0             # penalized trees, λ_var > 0: full re-scoring when L grows ×this
@@ -312,7 +325,7 @@ def log_grid(lo: float, hi: float, n: int = 24, zero: bool = True) -> tuple:
 LAM_VAR_GRID = log_grid(1e-2, 1e2)                         # 25 values
 LAM_GRID = log_grid(1e-5, 1e-1)                            # 25 values
 RHO_GRID = tuple(_sig(0.04 * i) for i in range(26))        # 0, 0.04, ..., 1 (26 values)
-LEG2_COMPONENTS = ("hmm", "tree", "var", "enet", "per_leaf")
+LEG2_COMPONENTS = ("hmm", "tree", "var", "enet", "per_leaf", "denoised")
 
 
 def leg2_space(**kw) -> SearchSpace:
@@ -322,8 +335,8 @@ def leg2_space(**kw) -> SearchSpace:
     base = dict(mode="coordinate", regime=("off", "hmm2"), leg1=[], leg1_kinds=(), max_leaves=(1, 100, 500),
                 min_leaf_pairs=(500,), lam_var=LAM_VAR_GRID, lam=LAM_GRID, rho=RHO_GRID, link=("tanh",),
                 per_leaf=(False, True), psd=(True,), max_train_pairs=60_000, components=LEG2_COMPONENTS,
-                penalized_splits=True, stage1_lam=1e-3, stage1_rho=0.5, ablation="one_off", max_path_evals=60,
-                min_rel_gain=1e-7, refresh_growth=1.1)
+                penalized_splits=True, features=("raw", "denoised"), stage1_lam=1e-3, stage1_rho=0.5,
+                ablation="one_off", max_path_evals=60, min_rel_gain=1e-7, refresh_growth=1.1)
     base.update(kw)
     return SearchSpace(**base)
 

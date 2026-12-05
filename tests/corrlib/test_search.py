@@ -87,8 +87,8 @@ def test_every_grid_has_off_settings_and_all_permutations(planted):
     tab = fc.runner.results[0].search.table
     final = tab[tab["stage"] == "final"]
     for comp in COMPONENTS:
-        if comp == "psd":                     # small_space() leaves the PSD constraint out (speed)
-            assert not final["on_psd"].any()
+        if comp in ("psd", "denoised"):       # small_space() leaves PSD out (speed); the denoised
+            assert not final[f"on_{comp}"].any()   # feature set is searched in coordinate mode only
             continue
         assert final[f"on_{comp}"].any() and (~final[f"on_{comp}"]).any(), comp
     assert not (~final["on_leg1"] & ~final["on_leg2"]).any()          # at least one leg is always on
@@ -332,7 +332,7 @@ def test_coordinate_search_stages_and_ablation_without_leg1(small):
     sp = _leg2_small()
     assert sorted(tree_on["split_lam_var"]) == sorted(sp.split_lam_var)   # one tree per growth λ_var
     assert (tree_on["lam_var"] == tree_on["split_lam_var"]).all()          # leaf fit starts there
-    assert set(res.ablation["component"]) == {"hmm", "tree", "var", "enet", "per_leaf"}
+    assert set(res.ablation["component"]) == {"hmm", "tree", "var", "enet", "per_leaf", "denoised"}
     sel = res.selected
     assert sel.leg1 == "off" and sel.link == "tanh"
     # the selected configuration is the simplest within one SE among in-space configurations
@@ -393,6 +393,69 @@ def test_leg2_run_reports_both_benchmarks_blt_and_trees(small):
     assert set(trees["max_leaves"]) == {4, 8} and (trees["leaves"] <= trees["grown_leaves"]).all()
     t = runner.results[0].search.table
     assert "r2_rel_lw" in t and (t.loc[t["max_leaves"] == 1, "leaves"].str.split("/").explode() == "1").all()
+
+
+# ------------------------------------------------------------------ denoised feature set (Leg 2)
+def _with_denoised(p, noise=0.0, seed=0):
+    from dataclasses import replace
+    rng = np.random.default_rng(seed)
+    Xd = p.X + noise * rng.normal(size=p.X.shape) * p.X.std().to_numpy()[None, :]
+    return replace(p, Xd=Xd)
+
+
+def test_denoised_feature_set_is_searched_and_ablated(small):
+    p, _ = small
+    q = _with_denoised(p, noise=2.0)                                   # a much noisier "denoised" set
+    gs = GridSearch(q, q.windows[0], _leg2_small())
+    res = gs.run()
+    t = res.table
+    dn = t[t["stage"] == "1b-features"]                               # the raw twin was scored in stage 1
+    assert len(dn) == 1 and dn["features"].iloc[0] == "denoised"
+    twin = t.set_index("config")["r2_rel"][dn["config"].iloc[0].replace(",denoised", "")]
+    assert twin > dn["r2_rel"].iloc[0]                                 # Leg 2 really used Xd
+    assert res.selected.features == "raw"
+    assert "denoised" in set(res.ablation["component"])
+    # same features in both sets: identical scores, but separate fits and cache keys
+    same = _with_denoised(p, noise=0.0)
+    gs2 = GridSearch(same, same.windows[0], _leg2_small(n_passes=0, per_leaf=(False,)))
+    gs2.run()
+    t2 = gs2.table()
+    dn2 = t2[t2["stage"] == "1b-features"]
+    assert np.isclose(t2.set_index("config")["r2_rel"][dn2["config"].iloc[0].replace(",denoised", "")],
+                      dn2["r2_rel"].iloc[0])
+    c = Config(max_leaves=4, features="denoised")
+    assert c.tree_key != c.with_(features="raw").tree_key and c.on()["denoised"]
+
+
+def test_denoised_absent_skips_the_stage(small):
+    p, _ = small
+    gs = GridSearch(p, p.windows[0], _leg2_small(n_passes=0))
+    gs.run()
+    assert "1b-features" not in set(gs.table()["stage"])
+    with pytest.raises(KeyError, match="denoised"):
+        p.features("denoised")
+
+
+def test_loader_reads_the_denoised_features(synth, tmp_path):
+    from saf.corrlib.synthetic import write_corrforecast_run
+    p, _ = synth
+    run = write_corrforecast_run(p, tmp_path / "run")
+    idx = p.X.index
+    keep = np.arange(len(idx)) % 3 != 0                                 # a third of the rows missing
+    d = pd.DataFrame(0.5 * p.X.to_numpy()[keep], columns=p.X.columns)
+    d.insert(0, "j", idx.get_level_values("j")[keep]); d.insert(0, "i", idx.get_level_values("i")[keep])
+    d.insert(0, "month", idx.get_level_values("t")[keep])
+    part = run / "features" / "denoised" / "year=2010"
+    part.mkdir(parents=True)
+    d.to_parquet(part / "part.parquet", index=False)
+    (part.parent / "source.json").write_text("{}")                     # build_denoised.py writes it there
+    q = from_corrforecast(run, validate=False)
+    Xd = q.features("denoised")
+    assert list(Xd.columns) == list(q.X.columns) and Xd.index.equals(q.X.index)
+    x = q.X.reindex(idx)
+    np.testing.assert_allclose(Xd.reindex(idx).to_numpy()[keep], 0.5 * x.to_numpy()[keep])
+    np.testing.assert_allclose(Xd.reindex(idx).to_numpy()[~keep], x.to_numpy()[~keep])   # filled with raw
+    assert q.meta["n_denoised_values_filled_raw"] == (~keep).sum() * p.X.shape[1]
 
 
 def test_growth_lam_var_keys_the_tree_and_survives_the_leaf_sweep():
