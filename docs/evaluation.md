@@ -25,9 +25,13 @@ python -m saf.evaluation.cli \
 
 Native exports live below `<run>/predictions/forecasts/predictions/year=YYYY/`.
 The new exporter writes every available model/benchmark column. Older exports
-that only contain `corrlib` need `analysis/run_corrlib.py evaluate` rerun from
-saved windows, or separately archived benchmarks. Forecast reading never opens
-those model pickles and never retrains a model.
+that only contain `corrlib` need separately archived benchmarks for a direct HAR
+comparison, or `analysis/run_corrlib.py evaluate` rerun from saved windows.
+The explicit `analysis/run_shared_corrlib_example.py` alternative adds a causal
+previous-month persistence benchmark; it never calls that benchmark HAR. See
+[the shared-run guide](shared_run_handoff.md) for inputs, command and assumptions.
+The adapter also accepts `<run>/predictions/year=YYYY/` and a prediction-root
+folder directly. Forecast reading never opens model pickles or retrains a model.
 
 `i/j` are direct security IDs, normally PERMNOs. They are not NPY-array offsets.
 No legacy resolved config or matrix-store files are needed. Supporting returns

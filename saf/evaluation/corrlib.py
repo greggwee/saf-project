@@ -41,6 +41,7 @@ def prediction_files(run_dir: Path) -> list[Path]:
     candidates = [
         root / "predictions" / "forecasts" / "predictions",
         root / "forecasts" / "predictions",
+        root / "predictions",
         root,
     ]
     for folder in candidates:

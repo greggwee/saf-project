@@ -31,14 +31,15 @@ corrlib forecasts: correlation accuracy, equity-premium forecasting, SPY/cash
 allocation and long-only global minimum variance portfolios. See
 [the run guide](docs/evaluation.md), [per-section specification](docs/evaluation_handoff.md)
 and [validation record](docs/evaluation_validation.md).
-For a shared run with summary CSVs only, see the
-[missing-forecast handoff](docs/shared_run_handoff.md).
+For the actual eight-stock forecast comparison and remaining HAR handoff, see the
+[shared forecast handoff and actual-model example](docs/shared_run_handoff.md).
 
 `pip install -r requirements-evaluation.txt` installs the evaluation/report tools
 without model-training dependencies. `python -m saf.evaluation.cli --help` shows
 how to connect forecast archives and independent stock/market return files.
-The exporter saves benchmarks alongside the selected model. A fast example uses
-cached real prices with explicitly labelled historical placeholder forecasts.
+The exporter saves benchmarks alongside the selected model. The shared-run
+example evaluates actual corrlib forecasts against explicit historical persistence.
+The separate price-only example retains labelled placeholder forecasts.
 
 ## Setup
 

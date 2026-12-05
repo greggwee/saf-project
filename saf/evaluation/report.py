@@ -140,6 +140,12 @@ def callout(c, title, text, y):
 
 
 LABELS = {
+    "corrlib": "Corrlib",
+    "corrlib_ew": "Corrlib EW",
+    "corrlib_vw": "Corrlib VW",
+    "persistence": "Persistence",
+    "persistence_ew": "Persistence EW",
+    "persistence_vw": "Persistence VW",
     "historical": "Historical",
     "demo_smoothed": "Demo EWMA",
     "historical_ew": "Historical EW",
@@ -177,7 +183,7 @@ def chart(months, series, height=220, limits=None):
     p.joinedLines = True
     p.xValueAxis.valueMin, p.xValueAxis.valueMax = 0, len(months) - 1
     p.xValueAxis.valueSteps = np.unique(np.linspace(0, len(months) - 1, 6).astype(int)).tolist()
-    p.xValueAxis.labelTextFormat = lambda v: str(months[min(round(v), len(months) - 1)])[:4]
+    p.xValueAxis.labelTextFormat = lambda v: str(months[min(round(v), len(months) - 1)])[:7]
     if limits is None:
         vals = np.concatenate([np.asarray(v, dtype=float) for v in series.values()])
         lo, hi = float(vals.min()), float(vals.max())
@@ -248,6 +254,7 @@ def export_report(input_dir: Path, output_path: Path) -> None:
     demo_forecasts = (simulated and "forecast_source" not in meta) or meta.get(
         "forecast_kind"
     ) == "historical_placeholders"
+    shared_persistence = meta.get("forecast_kind") == "archived_corrlib_with_persistence"
     stamp = (
         "SIMULATED DATA"
         if simulated
@@ -342,7 +349,12 @@ def export_report(input_dir: Path, output_path: Path) -> None:
             "Demo EWMA averages earlier monthly estimates with a fixed smoothing rate of 0.25. "
             "It is a placeholder for your team's forecasts, not the proposed new method."
             if demo_forecasts
-            else "Archived forecast columns are evaluated on identical dates and pairs. The run manifest records the data source and model names.",
+            else escape(
+                meta.get(
+                    "forecast_description",
+                    "Archived forecasts are evaluated on identical dates and pairs. See the run manifest for sources and model names.",
+                )
+            ),
             y,
         )
         - 15
@@ -485,7 +497,7 @@ def export_report(input_dir: Path, output_path: Path) -> None:
         + (
             "The default simulation contains no deliberately planted correlation-to-return relation; a small positive or negative OOS score can occur by chance."
             if simulated
-            else "These forecasts use observed historical relationships. This experiment does not demonstrate that correlation predicts market returns, or validate the team's trained model."
+            else "These return forecasts use observed historical relationships. A small historical comparison alone cannot establish reliable market-return predictability."
         ),
         y,
         size=9.4,
@@ -575,7 +587,9 @@ def export_report(input_dir: Path, output_path: Path) -> None:
     y = page(
         6,
         "How to interpret and extend this",
-        "The demo makes the evaluation mechanics visible. Evidence for the team's model requires genuinely archived forecasts and real, consistently prepared returns.",
+        "The demo makes the evaluation mechanics visible. Evidence for the team's model requires genuinely archived forecasts and real, consistently prepared returns."
+        if demo_forecasts
+        else "These results evaluate supplied forecasts on the stated sample. Broader conclusions require a point-in-time universe, consistent return data and an audit of upstream model training.",
     )
     a = accuracy.set_index("model")
     gm = gmv_scores.set_index("strategy")
@@ -587,7 +601,8 @@ def export_report(input_dir: Path, output_path: Path) -> None:
             f"{escape(label(compared))} has correlation RMSE {a.loc[compared, 'rmse']:.4f}, "
             f"versus {a.loc[benchmark, 'rmse']:.4f} for {escape(label(benchmark))}. "
             f"Its GMV annual volatility is {gm.loc[compared, 'annual_volatility']:.2%}, "
-            f"versus {gm.loc[benchmark, 'annual_volatility']:.2%}: a relative reduction of {ratio:+.1%}. "
+            f"versus {gm.loc[benchmark, 'annual_volatility']:.2%}: a relative "
+            f"{'reduction' if ratio >= 0 else 'increase'} of {abs(ratio):.1%}. "
             "Return-forecast scores and market/cash results must be assessed separately; better correlation accuracy does not guarantee a better market-timing strategy.",
             y,
             size=10,
@@ -595,15 +610,25 @@ def export_report(input_dir: Path, output_path: Path) -> None:
         )
         - 19
     )
-    y = heading(c, "Replace the placeholder without changing the strategy", y)
+    y = heading(
+        c,
+        "Replace the placeholder without changing the strategy"
+        if demo_forecasts
+        else "Keep the comparison reproducible as it expands",
+        y,
+    )
     for title, body in [
         (
             "1. Archive the inputs",
-            "Use one stable asset ID per company, daily total returns, monthly market excess/RF returns, and adjusted SPY prices. Preserve source data vintages and the forecast run.",
+            "This run uses previously selected companies and cached adjusted Yahoo Finance prices. Selection uses present-day survivor knowledge; this is not a point-in-time index backtest. Security IDs are mapped explicitly."
+            if shared_persistence
+            else "Use one stable asset ID per company, daily total returns, monthly market excess/RF returns, and adjusted SPY prices. Preserve source data vintages and the forecast run.",
         ),
         (
             "2. Supply pair forecasts",
-            "For each method provide asof_month, target_month, stock_i, stock_j, model, correlation. Each forecast targets the following month. Every method needs the same dates and pairs, with complete matrices for GMV.",
+            "The shared archive contains corrlib only. Persistence copies prior-month realized correlation; it is not HAR. Both methods exclude the first archived target month because its preceding realized month is unavailable. Finalization by month-end is assumed."
+            if shared_persistence
+            else "For each method provide asof_month, target_month, stock_i, stock_j, model, correlation. Each forecast targets the following month. Every method needs the same dates and pairs, with complete matrices for GMV.",
         ),
         (
             "3. Preserve a training history",

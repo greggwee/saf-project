@@ -73,10 +73,11 @@ forecasts or run the four evaluations. Use an empty output directory.
 
 ## Remaining work
 
-Obtain actual selected-model and benchmark archives. Rerun only `evaluate` from
-saved model windows if the old export omitted benchmark columns. Provide
-compatible stock total returns, market/RF, adjusted SPY and origin eligibility.
-Then validate a real slice with the actual trained forecasts.
+The actual corrlib archive has now arrived and a real slice has been evaluated
+as recorded below. HAR/other producer benchmark forecasts are still absent.
+Rerun only `evaluate` from saved model windows if a direct HAR comparison is
+required. Full-scale work still needs compatible delisting-inclusive stock
+returns, market/RF, adjusted SPY and point-in-time origin eligibility.
 
 Full PIT entry/exit treatment, delisting/merger settlement, and long-history
 500-stock memory/runtime remain unvalidated. Upstream rows dropped for missing
@@ -110,3 +111,47 @@ remain outside Git; only code, tests and generic handoff instructions are staged
 
 See [shared_run_handoff.md](shared_run_handoff.md) for the missing forecast contract
 and an eight-stock export command for the producing model environment.
+
+## Actual prediction records connected 2026-12-05
+
+The subsequently added `predictions` folder contains 23 parquet files with
+138 target months (2015-01..2026-06). Schema inspection found native month,
+target_month, i/j PERMNOs, target, cap_i/cap_j, window and **corrlib only**.
+HAR is absent. No model fitting or model-pickle loading was needed.
+
+All 28 pairs of the eight previously specified stocks are complete in all 138
+months, without missing forecasts, targets or caps. The actual-model example
+preserves those stored forecast/target values exactly. Its explicit local
+persistence baseline uses the immediately preceding archived target, never a
+future observation, a stale row shift, or an invented HAR estimate. Initial
+January 2015 is excluded from both methods because December 2014's target is
+absent. Cached returns cap the selected history at 2025-12. The 2021-2025 common
+test leaves at least 60 earlier months for annual-refit ERP training.
+
+The four sections completed with 17 CSV tables, normalized source snapshots,
+hashes/configuration, actual ticker/PERMNO mapping and a six-page report.
+
+| Test | Corrlib | Persistence / comparison |
+| --- | --- | --- |
+| Pair correlation RMSE, 60 test months | 0.161734 | 0.182554 |
+| Pair correlation MSE reduction | 21.51% | Baseline |
+| Mean MSE difference, 12-month block-bootstrap 95% interval | -0.007168 [-0.010016, -0.003940] | Corrlib minus persistence |
+| ERP EW return forecast OOS R2 vs historical mean | -2.92% | -2.46% |
+| ERP VW return forecast OOS R2 vs historical mean | -6.77% | -5.34% |
+| SPY/cash net annualized excess Sharpe | 0.259 | 0.389; market hold 0.705 |
+| GMV annualized daily-return volatility | 15.285% | 15.151% |
+| GMV net annualized excess Sharpe | 0.696 | 0.728 |
+
+This is an exploratory fixed survivor sample with cached adjusted Yahoo prices,
+not a full PIT S&P 500 backtest. ERP averages eight stocks, not all market pairs.
+Prior-month realized targets are assumed finalized by the origin with no revision
+lag. Intraday archived correlation targets and future daily-close covariance
+are different measurements. Better pair accuracy in this sample did not improve
+the implemented timing results or realized GMV volatility. Settings were held
+fixed rather than selected using test performance.
+
+New tests verify exact stored-value preservation, one-calendar-month benchmark
+timing, invariance to changes in future targets, rejection of missing previous
+pairs, rejection of incomplete fixed matrices, and all-four execution/reporting.
+The full suite passed: **197 passed, 6 skipped**; lint/format checks passed. The
+existing upstream numerical-backend warnings remain as described earlier.

@@ -155,11 +155,13 @@ def render_specification(source: Path, destination: Path) -> int:
         canvas.line(44, 763, 568, 763)
         canvas.setFillColor(teal)
         canvas.setFont("Helvetica-Bold", 8)
-        canvas.drawString(44, 773, "SAF PROJECT / TESTING STAGE / EVALUATION SPECIFICATION 4.0")
+        canvas.drawString(44, 773, "SAF PROJECT / TESTING STAGE / EVALUATION SPECIFICATION 4.1")
         canvas.setFillColor(navy)
         canvas.setFont("Helvetica", 8)
         canvas.drawString(
-            44, 23, "Corrlib adapter / real-price placeholder example / full PIT validation pending"
+            44,
+            23,
+            "Corrlib forecast evaluations / explicit benchmarks / full PIT validation pending",
         )
         canvas.drawRightString(568, 23, str(document.page))
 
