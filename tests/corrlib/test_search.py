@@ -329,7 +329,9 @@ def test_coordinate_search_stages_and_ablation_without_leg1(small):
     assert {"1-hmm", "2-tree", "3-lam-1", "final"} <= stages
     assert set(t.loc[t["stage"] == "1-hmm", "config"].str.extract(r"regime=(\S+)")[0]) == {"off", "hmm2"}
     tree_on = t[(t["stage"] == "2-tree") & (t["max_leaves"] > 1)]
-    assert len(tree_on) == 1 and tree_on["lam_var"].iloc[0] == 1.0        # grown at stage1_lam_var
+    sp = _leg2_small()
+    assert sorted(tree_on["split_lam_var"]) == sorted(sp.split_lam_var)   # one tree per growth λ_var
+    assert (tree_on["lam_var"] == tree_on["split_lam_var"]).all()          # leaf fit starts there
     assert set(res.ablation["component"]) == {"hmm", "tree", "var", "enet", "per_leaf"}
     sel = res.selected
     assert sel.leg1 == "off" and sel.link == "tanh"
@@ -363,8 +365,8 @@ def test_lam_var_is_irrelevant_without_the_tree():
     assert off.max_leaves == 1 and off.lam_var == 0.0 and not off.per_leaf
     assert Config(max_leaves=1, lam_var=3.0).leg2_key == Config(max_leaves=1, lam_var=0.0).leg2_key
     assert not Config(max_leaves=1, lam_var=3.0).on()["var"]
-    # the tree's cache key carries the split rule, never the penalties (fixed during growth)
-    a = Config(max_leaves=4, penalized_splits=True, lam=1e-3)
+    # the tree's cache key carries the split rule and its growth λ_var, never the leaf-fit penalties
+    a = Config(max_leaves=4, penalized_splits=True, lam=1e-3, split_lam_var=0.0)
     assert a.tree_key == a.with_(lam=1e-2, lam_var=5.0).tree_key != a.with_(penalized_splits=False).tree_key
     assert Config(max_leaves=1, penalized_splits=True).tree_key == Config(max_leaves=1).tree_key
     assert c.complexity_of(("hmm", "tree", "var", "enet", "per_leaf")) == 4
@@ -391,3 +393,27 @@ def test_leg2_run_reports_both_benchmarks_blt_and_trees(small):
     assert set(trees["max_leaves"]) == {4, 8} and (trees["leaves"] <= trees["grown_leaves"]).all()
     t = runner.results[0].search.table
     assert "r2_rel_lw" in t and (t.loc[t["max_leaves"] == 1, "leaves"].str.split("/").explode() == "1").all()
+
+
+def test_growth_lam_var_keys_the_tree_and_survives_the_leaf_sweep():
+    a = Config(max_leaves=4, penalized_splits=True, lam_var=0.1, split_lam_var=0.1)
+    assert a.tree_key != a.with_(split_lam_var=1.0).tree_key           # a different tree per growth value
+    assert a.tree_key == a.with_(lam_var=5.0).tree_key                  # the leaf sweep reuses the tree
+    assert a.with_(split_lam_var=None).growth_lam_var == 0.1 and a.with_(lam_var=3.0).growth_lam_var == 0.1
+    assert Config(max_leaves=4, lam_var=2.0).tree_key == Config(max_leaves=4, lam_var=0.0).tree_key  # ridge-z rule
+    from saf.corrlib.search import switch_off
+    assert switch_off(a, "tree").split_lam_var is None
+    assert "pen-splits(var=0.1)" in a.label()
+
+
+def test_growth_lam_var_changes_the_grown_tree(small):
+    """λ_var = 0 in the split search grows the planted split; a huge λ_var keeps one leaf."""
+    p, truth = small
+    w = p.windows[0]
+    ctx = regime_context(p, w, "hmm2")
+    tr = p.block_rows(w, "train")
+    kw = dict(max_leaves=4, min_leaf_pairs=20, lam=1e-3, lam_var=1.0, penalized_splits=True)
+    free = LocalLinearTree(split_lam_var=0.0, **kw).fit(p.X[tr], p.y[tr], p.Z[tr], ctx)
+    tied = LocalLinearTree(split_lam_var=1e9, **kw).fit(p.X[tr], p.y[tr], p.Z[tr], ctx)
+    assert max(r["grown_leaves"] for r in free.tree_report_) > 1
+    assert all(r["grown_leaves"] == 1 for r in tied.tree_report_)

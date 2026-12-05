@@ -13,8 +13,9 @@ Stages (default):
        best configurations with each component switched off in turn.
 `mode="coordinate"` (the `leg2` space) replaces 2.1–2.2 by a staged coordinate search:
   1    HMM on/off (λ = `stage1_lam`, ρ = `stage1_rho`, one leaf);
-  2    tree on/off (the tree is grown here, at λ_var = `stage1_lam_var`, and its partition is
-       reused by every later configuration of the same regime: penalties are fixed during growth);
+  2    tree on/off; with penalized splits, one tree per (max leaves, λ_var of growth in
+       `space.split_lam_var`), the leaf fit starting at the same λ_var. The chosen tree's partition
+       is reused by every later configuration (penalties are fixed during growth);
   3    sweeps of λ_var (tree on only), then λ, then ρ (λ > 0 only), each over its whole grid with
        the others at the current best, repeated `n_passes` times;
   4    per-leaf tuning on/off (tree on only);
@@ -84,7 +85,7 @@ def switch_off(cfg: Config, comp: str) -> Config | None:
     if comp == "hmm":
         return cfg.with_(regime="off")
     if comp == "tree":
-        return cfg.with_(max_leaves=1, lam_var=0.0, per_leaf=False)
+        return cfg.with_(max_leaves=1, lam_var=0.0, per_leaf=False, split_lam_var=None)
     if comp == "var":
         return cfg.with_(lam_var=0.0)
     if comp == "enet":
@@ -114,7 +115,8 @@ def hyperparameters(c: Config) -> dict:
             "max_leaves": c.max_leaves if l2 else nan, "min_leaf_pairs": c.min_leaf_pairs if tree else nan,
             "lam_var": c.lam_var if tree else nan, "lam": c.lam if l2 else nan,
             "rho": c.rho if l2 and c.lam > 0 else nan, "link": c.link if l2 else None,
-            "per_leaf": c.per_leaf if tree else None, "psd": c.psd if l2 else None}
+            "per_leaf": c.per_leaf if tree else None, "psd": c.psd if l2 else None,
+            "split_lam_var": c.growth_lam_var if tree and c.penalized_splits else nan}
 
 
 class GridSearch:
@@ -429,8 +431,10 @@ class GridSearch:
                 self.evaluate(c, "bench-lasso")
         # 2: tree on/off
         trees = [cur.with_(max_leaves=1, lam_var=0.0)]
-        trees += [cur.with_(max_leaves=int(L), min_leaf_pairs=int(mp), lam_var=sp.stage1_lam_var)
-                  for L in sp.max_leaves if L > 1 for mp in sp.min_leaf_pairs]
+        grow = sp.split_lam_var if sp.penalized_splits else (None,)
+        trees += [cur.with_(max_leaves=int(L), min_leaf_pairs=int(mp), lam_var=float(v or 0.0),
+                            split_lam_var=None if v is None else float(v))
+                  for L in sp.max_leaves if L > 1 for mp in sp.min_leaf_pairs for v in grow]
         for c in trees:
             self.evaluate(c, "2-tree")
         cur = self._best(trees) or cur
