@@ -325,6 +325,16 @@ conflict.
     union-universe store (~30 GB). The denoised set replaces Leg 2's features only: the target,
     HAR, LW and Leg 1 stay raw, so R² is comparable, and the switch is a searched, ablated
     component. QMLE is not used (noise not identified at 15 minutes, not PSD).
+47. **A λ_var grid for the CART growth.** Item 43 grew the tree once per regime at λ_var = 1. On
+    the first real `leg2` window that tree never split (1 leaf at 100 and 500 leaves, both
+    states): on standardised features the variance penalty's curvature 2Nλ_var/L′ is as large as
+    the data's, so every child is pulled back to θ̄ and no gain clears `min_rel_gain`. The λ_var of
+    the split search is now a hyperparameter of its own (`Config.split_lam_var`; the leaf fit
+    keeps `lam_var`, swept afterwards on the fixed tree), searched in step 2 over
+    {0, 1e-3, 1e-2, 1e-1, 1, 10}: a coarse grid, because each value grows a tree (about 40–50 s
+    per tree and state on the real panel, so ~10–15 min per window with the 100- and 500-leaf
+    ceilings). λ_var = 0 is plain penalized CART (no coupling during growth), the reference that
+    shows whether any split helps. The size scorer uses the same growth λ_var.
 
 ## Further work
 

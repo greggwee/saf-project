@@ -65,6 +65,7 @@ class Config:
     psd: bool = False                       # PSD constraint on the training matrices
     penalized_splits: bool = False          # tree splits on the penalized objective (grouping/tree.py)
     features: str = "raw"                   # Leg 2's feature set: raw | denoised (Panel.Xd)
+    split_lam_var: float | None = None      # λ_var in the penalized split search (None: lam_var)
 
     def __post_init__(self):
         if self.leg1 == "off" and not self.leg2:
@@ -91,7 +92,8 @@ class Config:
         src = () if self.features == "raw" else (self.features,)
         if self.max_leaves <= 1:
             return (self.regime_key, 1, 0) + src
-        return (self.regime_key, self.max_leaves, self.min_leaf_pairs) + (("penalized",) if self.penalized_splits else ()) + src
+        rule = ("penalized", float(self.growth_lam_var)) if self.penalized_splits else ()
+        return (self.regime_key, self.max_leaves, self.min_leaf_pairs) + rule + src
 
     @property
     def leg2_key(self) -> tuple | None:
@@ -104,6 +106,11 @@ class Config:
     @property
     def key(self) -> tuple:
         return (self.leg1_key, self.leg2_key)
+
+    @property
+    def growth_lam_var(self) -> float:
+        """λ_var the tree is grown with (penalized splits): `split_lam_var`, else the leaf fit's."""
+        return self.lam_var if self.split_lam_var is None else self.split_lam_var
 
     # ---------------------------------------------------------------- components
     def on(self) -> dict:
@@ -136,7 +143,7 @@ class Config:
     def leg2_kwargs(self) -> dict:
         return dict(max_leaves=self.max_leaves, min_leaf_pairs=self.min_leaf_pairs, lam_var=self.lam_var,
                     lam=self.lam, rho=self.rho, link=self.link, per_leaf_penalty=self.per_leaf, psd=self.psd,
-                    penalized_splits=self.penalized_splits)
+                    penalized_splits=self.penalized_splits, split_lam_var=self.split_lam_var)
 
     def label(self) -> str:
         parts = [f"regime={self.regime}"]
@@ -144,7 +151,8 @@ class Config:
             parts.append(self.leg1 + "(" + ",".join(f"{k}={v}" for k, v in self.leg1_params) + ")")
         if self.leg2:
             parts.append(f"L2[L={self.max_leaves}" + (f",mp={self.min_leaf_pairs}" if self.max_leaves > 1 else "")
-                         + (",pen-splits" if self.penalized_splits and self.max_leaves > 1 else "")
+                         + (f",pen-splits(var={self.growth_lam_var:g})" if self.penalized_splits and self.max_leaves > 1
+                            else "")
                          + f",var={self.lam_var:g},lam={self.lam:g},rho={self.rho:g},{self.link}"
                          + (",per-leaf" if self.per_leaf else "") + (",psd" if self.psd else "")
                          + (",denoised" if self.features == "denoised" else "") + "]")
@@ -259,7 +267,7 @@ class SearchSpace:
     # coordinate mode
     penalized_splits: bool = False          # every tree on the penalized split objective
     cv_tol: float = 0.0                     # tree size: fewest leaves within (1 + cv_tol) of the best path loss
-    stage1_lam_var: float = 1.0             # λ_var while the tree is grown (step 2), before its sweep
+    split_lam_var: tuple = (0.0, 1e-3, 1e-2, 1e-1, 1.0, 10.0)   # λ_var grid of the tree growth (step 2)
     n_passes: int = 2                       # sweeps of (λ_var, λ, ρ)
     features: tuple = ("raw",)              # Leg 2 feature sets compared (coordinate mode, after the HMM)
     max_path_evals: int | None = None       # penalized trees: subtree sizes scored on the path (None: all)
