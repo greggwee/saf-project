@@ -14,6 +14,8 @@ Daily-close LW/PCA and the upstream intraday forecasting method differ in sampli
 
 This reference supplements the earlier primary benchmarks. It is not HAR, BLT-lasso, a newly trained model, or a substitute chosen to obtain favorable performance. The earlier model names and rules stay visible. Use the same PSD repair, stock variances, constraints and execution for the diagnostic's GMV, maximum-diversification, ERC and momentum-risk-control allocations. The momentum sleeve is exactly the cached common fixed-momentum basket. For ERP, use the same annual expanding regressions and prevailing-mean forecast conventions.
 
+The producer's separate `monthly_loss.csv` and `oos.csv` may provide aggregate HAR, BLT-lasso or ablation results even when pair forecasts are absent. Reconcile the Corrlib monthly Frobenius loss to twice the native unique-pair count times its independently rescored MSE before comparing these files. Check reported loss-ratio arithmetic separately. A per-model missing-prediction mask can change support: aggregate consistency alone does not prove identical pair IDs/counts. Label any loss normalized by native counts as conditional on common support, not verified same-pair MSE for an unobserved external model. These aggregates cannot reconstruct forecast matrices, ERP correlation averages or portfolio results. Request raw origin-certified model predictions and per-model coverage for a definitive common-support comparison; do not omit available producer baselines when describing the breadth of the evidence.
+
 The forecast and past-label observations are separate operations. Unit tests must establish that current/future labels cannot affect the current diagnostic forecast, stale/future state fails, current source IDs are retained, and incomplete prior coverage is disclosed. Assumed availability of finalized realized correlations by origin month-end still requires an upstream publication-timing audit.
 
 ## Cost and dependence sensitivity
@@ -47,8 +49,11 @@ python analysis/run_research_audit.py \
   --ff-monthly data/evaluation/shared_ff/ff_factors_monthly.parquet \
   --original-dir artifacts/full_universe_lw_pca_verified_2026_12_05 \
   --strategies-dir artifacts/full_universe_three_strategies_verified_2026_12_05 \
+  --producer-loss-dir data/evaluation/corrlib_15min_v31_shared \
   --out artifacts/research_audit_fresh_run \
   --pdf artifacts/research_audit_fresh_run/report.pdf
 ```
 
 The numerical source of truth is the saved CSV/JSON folder, including reference/input/code/protocol hashes and explicit quality gates. The PDF reads those outputs without choosing a strategy or refitting a model. Source data, detailed results and PDFs remain local and outside Git. Only generic implementation, synthetic tests and specifications are published under the existing branch authorization.
+
+The producer-loss folder is optional. Its tables supplement the directly rescored four-method comparisons and retain an explicit unverified-support status for aggregate-only models. A corrected complete-origin export can contain missing future labels; adapting the downstream reader must keep all eligible forecasts for ERP aggregation and investment decisions while applying a finite-label mask only to accuracy scoring. The current complete-label archive contract must not be reused by silently dropping those origin rows. Restoring previously omitted securities also requires verified realized terminal/OTC/settlement returns for them; current unexplained gaps correctly stop a held-position ledger.

@@ -191,6 +191,13 @@ def test_all_four_forecasts_erp_inference_factor_models_and_stability_present(
     assert len(tables["erp_pairwise_inference"]) == 6
     assert len(tables["erp_mean_benchmark_inference"]) == 8
     assert len(tables["factor_summary"]) == 40
+    # A solver's descriptive certificate must not overwrite canonical family IDs.
+    assert set(tables["persistence_allocator_diagnostics"].family) == {
+        "gmv",
+        "maxdiv",
+        "erc",
+        "momentum_vol10",
+    }
     assert len(tables["factor_coefficients"]) == 200
     assert len(tables["leave_one_year_out_comparisons"]) == 2 * 15
     assert set(tables["bootstrap_block_sensitivity"].block_months) == {6, 12, 18}
@@ -294,3 +301,44 @@ def test_cached_input_and_training_mismatches_rejected(
     (extra / "manifest.json").write_text(json.dumps(second))
     with pytest.raises(ValueError, match=match):
         _verify_caches(old, extra, archive, native, config)
+
+
+def test_producer_aggregates_supplement_scores_without_fabricating_forecasts(
+    audit_example, tmp_path
+):
+    _, archive, native, original, strategies, _, config, _, _ = audit_example
+    raw = pd.read_csv(original / "monthly_accuracy_all_months.csv")
+    core = raw.loc[raw.model.eq("corrlib")].sort_values("target_month")
+    total = core.mse.to_numpy() * 2 * core.n_pairs.to_numpy()
+    producer = pd.DataFrame(
+        {
+            "t": (pd.PeriodIndex(core.target_month, freq="M") - 1).astype(str),
+            "corrlib": total,
+            "HAR": total * 1.1,
+            "blt_lasso": total * 0.98,
+            "persistence": total * 1.2,
+        }
+    )
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    producer.to_csv(shared / "monthly_loss.csv", index=False)
+    tables = run_research_audit(
+        archive,
+        native,
+        original,
+        strategies,
+        tmp_path / "with_producer",
+        config,
+        producer_loss_dir=shared,
+    )
+    assert "producer_loss_summary" in tables
+    summary = tables["producer_loss_summary"]
+    assert set(summary.model) == {"corrlib", "HAR", "blt_lasso", "persistence"}
+    assert not summary.pair_support_verified.any()
+    # Aggregate losses are not forecasts and must never become portfolio inputs.
+    assert tables["primary_daily_combined"].strategy.nunique() == 25
+    assert (
+        not tables["primary_daily_combined"]
+        .strategy.str.contains("HAR|blt_lasso")
+        .any()
+    )

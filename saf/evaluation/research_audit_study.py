@@ -266,6 +266,7 @@ def run_research_audit(
     output_dir: Path,
     config: ResearchAuditConfig = ResearchAuditConfig(),
     *,
+    producer_loss_dir: Path | None = None,
     progress: Callable[[str], None] | None = None,
 ) -> dict[str, pd.DataFrame]:
     """Reconcile old results, add a frequency-matched diagnostic, and stress risk.
@@ -402,11 +403,11 @@ def run_research_audit(
                 )
                 allocation.append(
                     {
+                        **certificate,
                         "target_month": month,
                         "family": family,
                         "model": "intraday_persistence",
                         "psd_correction": repair,
-                        **certificate,
                     }
                 )
             sleeve = fixed[month].reindex(assets).to_numpy(dtype=float)
@@ -565,6 +566,19 @@ def run_research_audit(
         **erp_tests,
         **robust,
     }
+    producer_metadata = None
+    if producer_loss_dir is not None:
+        from saf.evaluation.producer_loss_audit import audit_producer_losses
+
+        producer = audit_producer_losses(
+            producer_loss_dir,
+            all_stats["monthly_accuracy"],
+            first_test_year=config.first_test_year,
+            repetitions=config.bootstrap_repetitions,
+            seed=config.seed,
+        )
+        tables.update(producer["tables"])
+        producer_metadata = producer["metadata"]
     output_dir.mkdir(parents=True, exist_ok=True)
     for name, frame in tables.items():
         frame.to_csv(output_dir / f"{name}.csv", index=False)
@@ -592,6 +606,7 @@ def run_research_audit(
         "diagnostic_benchmark": "Previous-month realized intraday correlations, with explicitly counted causal daily-LW gap fills; not an archived HAR forecast",
         "primary_ledger_cache_max_error": cache_error,
         "primary_preservation": "Old target weights and strategy parameters are unchanged; original ERP predictions and all cached 5bps daily ledgers reconcile.",
+        "producer_aggregate_audit": producer_metadata,
         "quality_gates": {
             "numerical_reconciliation": "passed",
             "conditional_archive_research": "available with explicit limitations",

@@ -100,7 +100,7 @@ def _portfolio_risk(daily, strategy, target):
 
 
 def build_research_audit_report(input_dir: Path, output_path: Path) -> None:
-    """Create twelve pages covering every declared method and research limitation.
+    """Create fourteen pages covering methods, limitations and producer context.
 
     ``input_dir`` is the research-audit runner's CSV/JSON directory. Methods and
     portfolio families must have complete matched coverage. Optional metadata
@@ -133,6 +133,10 @@ def build_research_audit_report(input_dir: Path, output_path: Path) -> None:
         read("leave_one_year_out_comparisons"),
     )
     blocks, basket = read("bootstrap_block_sensitivity"), read("risk_basket_summary")
+    producer_summary = read("producer_loss_summary")
+    producer_intervals = read("producer_loss_intervals")
+    producer_reconciliation = read("producer_loss_reconciliation")
+    producer_r2 = read("producer_reported_r2_reconciliation")
     if set(accuracy.model) != set(MODELS) or accuracy.model.duplicated().any():
         raise ValueError("Audit report requires all four unique correlation methods.")
     expected = {f"{family}__{model}" for family in FAMILIES for model in MODELS}
@@ -183,7 +187,7 @@ def build_research_audit_report(input_dir: Path, output_path: Path) -> None:
             title,
             subtitle,
             label=stamp,
-            page_count=12,
+            page_count=14,
             kicker="RESEARCH AUDIT / FULL FORECAST UNIVERSE",
         )
 
@@ -256,7 +260,7 @@ def build_research_audit_report(input_dir: Path, output_path: Path) -> None:
         y,
     )
     y = text(
-        "These added checks are post-result diagnostics; the original primary settings and results are retained. Read the next page for the evidence standard, pages 4-5 for forecasting, pages 6-11 for robustness, and page 12 for upstream checks and handoff requirements.",
+        "These added checks are post-result diagnostics; original primary settings/results are retained. The four methods above are rescored on identical observed pairs. Producer HAR/BLT aggregate results are also available, with common pair support unverified: see pages 13-14. Page 12 lists the upstream handoff.",
         y,
     )
     finish(y, 1)
@@ -307,7 +311,7 @@ def build_research_audit_report(input_dir: Path, output_path: Path) -> None:
         y,
     )
     y = text(
-        "<b>2 / Statistical evidence.</b> Compare methods within the same rule; report paired intervals, all declared benchmarks, dependency-block sensitivity and favorable and unfavorable years. A small historical edge is not automatically a precise estimate.",
+        "<b>2 / Statistical evidence.</b> Compare methods within the same rule; report paired intervals, all declared benchmarks, dependency-block sensitivity and unfavorable years. The four rescored methods share observed pairs; separate producer aggregates do not independently establish a common pair mask. A small historical edge is not automatically precise.",
         y,
     )
     y = text(
@@ -905,4 +909,162 @@ def build_research_audit_report(input_dir: Path, output_path: Path) -> None:
         y,
     )
     finish(y, 12)
+
+    # 13: retain producer-supplied benchmark context, without inventing matrices.
+    producer_names = {
+        "corrlib": "Corrlib",
+        "HAR": "HAR",
+        "blt_lasso": "BLT-Lasso",
+        "leg2_no_regime": "Leg 2, no regime",
+        "leg1_no_regime": "Leg 1, no regime",
+        "hmm_leg1": "HMM leg 1",
+        "hmm_leg2": "HMM leg 2",
+        "persistence": "Producer persistence",
+        "sector_block": "Sector block",
+    }
+    producer_full = producer_summary.loc[
+        producer_summary.scope.eq("all_archive_months")
+    ].set_index("model")
+    producer_test = producer_summary.loc[
+        producer_summary.scope.eq("common_test")
+    ].set_index("model")
+    if (
+        producer_full.index.has_duplicates
+        or producer_test.index.has_duplicates
+        or set(producer_full.index) != set(producer_test.index)
+        or not {"corrlib", "HAR", "blt_lasso"}.issubset(producer_full.index)
+    ):
+        raise ValueError("Retain every unique producer model in both declared scopes.")
+    order = [m for m in producer_names if m in producer_full.index]
+    order.extend(sorted(set(producer_full.index) - set(order)))
+    reported = producer_r2.set_index("model")
+    if reported.index.has_duplicates or not set(order).issubset(reported.index):
+        raise ValueError("Every producer model needs a reported-R2 reconciliation row.")
+    y = page(
+        13,
+        "Producer benchmark context",
+        "Additional supplied aggregate files include HAR, BLT-Lasso and ablation results. They are relevant context, even without their pair forecast matrices.",
+    )
+    y = box(
+        "Keep aggregate evidence separate from same-pair evidence",
+        "The source supplies monthly aggregate losses and reported OOS R2, not all benchmark pair forecasts. These numbers must not be silently omitted, but they also must not be treated as independently verified common-support pair MSPE. No HAR/BLT portfolio or ERP forecast is reconstructed from aggregate scores.",
+        y,
+    )
+    rows = [
+        [
+            "Producer model",
+            "Common-test scaled loss*",
+            "Full-archive scaled loss*",
+            "Full conditional gain vs HAR*",
+            "Producer full EW R2**",
+        ]
+    ]
+    for model in order:
+        full, common = producer_full.loc[model], producer_test.loc[model]
+        rows.append(
+            [
+                producer_names.get(model, model),
+                _number(common.mse_using_native_pair_count, digits=5),
+                _number(full.mse_using_native_pair_count, digits=5),
+                _number(full.relative_mse_vs_HAR, percent=True, digits=2, signed=True),
+                _number(
+                    reported.loc[model, "reported_full_r2_ew"],
+                    percent=True,
+                    digits=2,
+                    signed=True,
+                ),
+            ]
+        )
+    y = tab(rows, [126, 97, 97, 99, 105], y, size=8.1, height=23)
+    y = text(
+        "<b>* Conditional scaling:</b> divide each month's source squared off-diagonal Frobenius loss by twice the native Corrlib observed-pair count, then average months equally. This is a model's pair MSPE when its evaluated pair count matches the native count; an independent same-pair comparison also needs matching pair IDs. Corrlib totals reconcile, but the other counts/masks remain unverified. File-month coverage is not a model-specific pair count.",
+        y,
+        size=8.7,
+        leading=11.8,
+    )
+    y = text(
+        "<b>** Producer reported R2:</b> the supplied full-period statistic is compared with its reconstruction, 1 - sum(model raw loss) / sum(HAR raw loss). That pooled raw-loss ratio is different from the equal-month conditionally scaled ratio in the preceding column. Both retain the source's unverified pair-support limitation.",
+        y,
+        size=8.7,
+        leading=11.8,
+    )
+    y = text(
+        "All available producer identifiers are retained, including results unfavorable to Corrlib. Producer persistence is not assumed identical to the new prior-intraday-plus-LW-gap-fill diagnostic. Model names alone do not reveal the producer's training, eligibility or missing-forecast policy.",
+        y,
+        size=8.7,
+        leading=11.8,
+    )
+    finish(y, 13)
+
+    # 14: reconciliation closes an arithmetic check, not an unknown support mask.
+    y = page(
+        14,
+        "What producer totals can verify",
+        "Reconcile units and dates, preserve all source benchmarks, and state exactly which remaining comparisons need pair-level outputs.",
+    )
+    error = float(producer_reconciliation.absolute_mse_error.max())
+    reconciled_months = len(producer_reconciliation)
+    y = text(
+        f"<b>Core-only arithmetic check:</b> producer origin dates map to native target = origin + one month. Across {reconciled_months} aligned months, source Corrlib loss / (2 x native pair count) matches native Corrlib MSE, with maximum absolute discrepancy {error:.2e}. Matching the Corrlib total validates that alignment/normalization for Corrlib; it cannot identify another model's evaluated pairs.",
+        y,
+    )
+    rows = [
+        [
+            "Corrlib versus",
+            "Mean scaled-loss difference",
+            "95% month-block interval",
+            "Same-pair support verified?",
+        ]
+    ]
+    for row in producer_intervals.itertuples(index=False):
+        rows.append(
+            [
+                producer_names.get(row.benchmark, row.benchmark),
+                f"{row.mean_normalized_loss_difference:+.5f}",
+                _interval(row.ci_95_low, row.ci_95_high, digits=5),
+                "No" if not row.pair_support_verified else "Yes",
+            ]
+        )
+    y = tab(rows, [132, 132, 165, 95], y, size=8.3, height=25)
+    y = text(
+        "Negative differences favor Corrlib only for the displayed conditionally scaled aggregate quantity. These intervals do not become certified common-pair forecast-MSPE inference merely because they resample months. The producer's reported DM tests are not independently reproduced from aggregate columns and are not presented here as pair-level proof.",
+        y,
+        size=8.8,
+        leading=12,
+    )
+    y = tab(
+        [
+            ["Evidence", "What is established", "What remains open"],
+            [
+                "Native Corrlib reconciliation",
+                "Dates, factor-of-two convention and Core arithmetic align",
+                "Other models' pair IDs and counts",
+            ],
+            [
+                "Reported pooled R2",
+                "Source totals reproduce their stated pooled formula",
+                "Common support, producer revision and causal eligibility",
+            ],
+            [
+                "Reviewed metric path",
+                "Model-specific finite masks and external joins can alter support",
+                "Actual missing-pair masks used in this archive",
+            ],
+            [
+                "HAR/BLT aggregate scores",
+                "Additional reported baseline context is available",
+                "Their complete matrices, ERP predictors and portfolio backtests",
+            ],
+        ],
+        [133, 198, 193],
+        y,
+        size=8.5,
+        height=32,
+    )
+    y = box(
+        "Producer handoff for an independently comparable benchmark",
+        "Request origin-eligible pair forecasts for every model, nullable realized labels, per-model finite-pair masks/counts and common-support loss summaries, plus the producer revision and origin-universe provenance. Retain model-specific coverage separately. Aggregate losses cannot reconstruct correlation matrices, so filling those missing forecasts with a guessed model would change the experiment.",
+        y,
+    )
+    finish(y, 14)
     c.save()

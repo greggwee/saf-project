@@ -24,6 +24,11 @@ def main():
     ):
         parser.add_argument(f"--{name}", type=Path, required=True)
     parser.add_argument("--pdf", type=Path)
+    parser.add_argument(
+        "--producer-loss-dir",
+        type=Path,
+        help="Optional producer monthly_loss.csv/oos.csv folder; aggregate-only diagnostics.",
+    )
     args = parser.parse_args()
     last = pd.read_parquet(
         prediction_files(args.predictions)[-1], columns=["target_month"]
@@ -37,6 +42,7 @@ def main():
         args.original_dir,
         args.strategies_dir,
         args.out,
+        producer_loss_dir=args.producer_loss_dir,
         progress=lambda message: print(message, flush=True),
     )
     if args.pdf:
