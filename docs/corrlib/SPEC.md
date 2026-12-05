@@ -4,7 +4,7 @@ Dec 5, 2026.
 
 - v1: the original spec. Its implementation is `corrlib.zip`, the same code as the `Anthony_Model_training` branch of `greggwee/saf-project`.
 - v2: the whiteboard brainstorm (two legs per regime, tanh link, cross-leaf variance penalty, ablation, significance tests).
-- v3.2 (this version): the HMM can read other daily input sets (`regime="hmmK:<set>"`), with per-window diagnostics before any search; Leg 2's tree can split on the same penalized objective as the leaf fit (penalized CART, size chosen on the nested path of subtrees); a Leg 2-only search space (`leg2`) with fixed settings, 25-value penalty grids and a staged coordinate search; a second benchmark, LW-style shrinkage of a rolling k-day sample correlation, so every model gets an R²_rel against HAR and against LW; tree-size logging and a 500-leaf ceiling. Decisions 16a and 42–45 in `DECISIONS.md`.
+- v3.2 (this version): the HMM can read other daily input sets (`regime="hmmK:<set>"`), with per-window diagnostics before any search; Leg 2's tree can split on the same penalized objective as the leaf fit (penalized CART, size chosen on the nested path of subtrees); a Leg 2-only search space (`leg2`) with fixed settings, 25-value penalty grids and a staged coordinate search; a second benchmark, LW-style shrinkage of a rolling k-day sample correlation, so every model gets an R²_rel against HAR and against LW; tree-size logging and a 500-leaf ceiling; Leg 2 can be fitted on features rebuilt from BMN-denoised daily covariances (a searched component). Decisions 16a and 42–46 in `DECISIONS.md`.
 - v3.1: the number of HMM states K is a hyperparameter chosen on validation; the Leg 2 model tree splits the feature space (not the stock characteristics); Leg 2 training is subject to the PSD constraint (augmented Lagrangian, next to the existing penalties); hyperparameter ranges reviewed on the first full run, with grid search (`default`) and random search (`fast`) over the same ranges; result tables define every row and column. Decisions 35–41 in `DECISIONS.md`.
 - v3: consistency with the feature pipeline on the `feature/correlation-forecasting-pipeline` branch (package `corrforecast`). The model now runs on its monthly pair panel, uses a rolling scheme of 4 years train, 1 year validation and 6 months test, and fits the HMM in the train window and tunes it on validation.
 
@@ -286,7 +286,7 @@ Nine packages under `corrlib/`; each has one responsibility and a sklearn-style 
 
 | Package | Main classes / functions | Responsibility |
 | --- | --- | --- |
-| `inputs/` | `from_corrforecast`, `validate_inputs`, `Window` | Loads `corrforecast` artifacts (no feature building); checks index alignment, i < j, no duplicates, window ordering and lengths |
+| `inputs/` | `from_corrforecast`, `validate_inputs`, `Window`, `Panel.features` | Loads `corrforecast` artifacts (no feature building); checks index alignment, i < j, no duplicates, window ordering and lengths |
 | `regime/` | `RegimeModel`, `forward_filter`, `month_table`, `inputs`, `diagnostics` | K-state HMM on daily ρ̄ or an input set; filtered probabilities; month-end states; `regime="off"` is the no-regime case; per-window diagnostics of input sets |
 | `grouping/` | `ModelTree`, `Partition`, `penalized_fit` | CART partition of the feature space within each regime, chosen by leaf-regression loss (ridge on Fisher-z, or the penalized local objective) |
 | `models/` | `HARModel`, `LWShrinkage`, `TreeLeg` (GBT / RF), `LocalLinearTree` | The two benchmarks and the two legs |
@@ -400,6 +400,28 @@ Scale (MUST for n = 500, about 125,000 pairs per month, 48 train months):
 - Training subsamples pairs, stratified by (state, leaf) so every leaf keeps at least `min_pairs_per_pool` pairs (default 500). Subsampling is by pair, not by row, so each sampled pair keeps its full history. Sample size is a setting (default 20,000 pairs, about 1 million rows per window; 60,000 in the `leg2` space, where 100 leaves × 500 pairs need 50,000).
 - Prediction, assembly and scoring run in chunks of months, so memory stays bounded by one chunk.
 - Ridge-based steps (the `ModelTree` split search, identity-link leaves, warm starts) use running sums of XᵀX and Xᵀy per leaf over all pairs. Tanh-link gradients are accumulated over month chunks.
+
+#### Denoised feature set for Leg 2 (theory, v3.2)
+
+*Why.* Every feature is an aggregate of daily realized covariances, each built from 26 fifteen-minute returns (plus the overnight return) for about 500 stocks. With n = 26 ≪ p ≈ 500, the daily rᵀr has rank at most 26 and its correlations are noisy; microstructure noise and asynchronous quotes add bias. If a better daily estimator gives better features, the forecast should improve with the same model.
+
+*Estimator* (Bollerslev, Meddahi and Nyawa, 2019; the 15-minute path of the denoising pipeline's `bmn_factor`, `saf/denoise.py`). On day d, with r (n × p) the intraday returns of the stocks kept that day:
+
+```latex
+K_d = \arg\min_{1\le k\le k_{\max}} \log\frac{\operatorname{tr}(r^\top r) - \sum_{j\le k}\lambda_j}{np} + k\,\frac{n+p}{np}\log\frac{np}{n+p}
+\quad\text{(Bai–Ng IC}_{p1}\text{)},\qquad W = \text{top-}K \text{ eigenvectors of } r^\top r,\quad f = rW/p
+```
+
+```latex
+V_k = \sum_t f_{kt}^2,\quad b_{ik} = \frac{\sum_t r_{it}f_{kt}}{V_k},\quad e = r - f b^\top,\quad D_i = \sum_t e_{it}^2,
+\qquad \Sigma_d = b\,\operatorname{diag}(V)\,b^\top + \operatorname{diag}(D)
+```
+
+k_max = 10 (and K ≤ min(n − 1, p − 1)). Σ_d is positive definite and full rank, unlike rᵀr; comovement runs through K common factors and the rest is idiosyncratic. At n = 26 the variances and covariances are plain sums (pre-averaging needs n ≥ 100). The daily matrix adds the overnight return after the estimator, Cov_d = 252(Σ_d + r_on r_onᵀ); the semicovariance is never denoised (252 R⁻ᵀR⁻ over the day's rows). Each day is estimated once, on the cross-section of its month's return block.
+
+*Features.* The 25 features are rebuilt from Cov_d with the raw build's horizons, weights, sector means and FRC (`saf.pairs`, through `saf.daily_store.MatrixWindow`), on exactly the raw panel's pairs: RC_h, ExpRC_h, ExpScRC_h and FRC_h change; RC_h_neg, ExpRC_h_neg, ExpScRC_h_neg do not. With `estimator="rcov"` (Σ_d = rᵀr) the rebuild equals the raw features (a test). The target is unchanged (raw next-month realized correlation), as are HAR, LW and Leg 1, so every R² compares forecasts of the same quantity on the same rows.
+
+*In the model.* `Panel.Xd` (`features/denoised/`, missing values take the raw feature) is Leg 2's alternative feature set, `Config.features ∈ {raw, denoised}`, a searched component (`denoised`): in the `leg2` coordinate search it is chosen right after the HMM (stage 1b) and the tree, penalties and per-leaf tuning are then tuned on it; the one-at-a-time ablation switches it back to raw. The tree and leaf fits are cached per feature set. `leg2_denoised` is reported as a family.
 
 #### LW shrinkage benchmark (theory, v3.2)
 
@@ -658,6 +680,7 @@ All tests run on synthetic data with known structure, so correctness can be chec
 | HMM diagnostics | Separation, uncertain share, durations, months per state and BIC equal the fitted model's; the stress indicator's threshold ignores later days |
 | Penalized splits | `penalty=None` reproduces the previous trees exactly; the coordinate-descent fit satisfies the KKT conditions and matches the closed form as ρ → 0; the variance term equals 2N·`Penalty.value`; λ^var → ∞ keeps one leaf; identity-link gain equals the ridge gain with Nλ; ρ = 1 gives sparse children; the IRLS gain ranks splits like a brute-force refit; the planted split is recovered and no-structure data keeps one leaf; leaf maps are nested; rows outside the fit and the folds never move the tree |
 | Leg 2 grid | Grid sizes and rounding; the coordinate search runs every stage with Leg 1 off; λ^var is irrelevant without the tree; ablation and selection count only the space's components |
+| Denoised features | The BMN port equals the denoising pipeline's `bmn_factor` (15-min path) to 1e-10; Bai–Ng recovers planted factors; Σ is PD and full rank; `rcov` rebuilds all 25 raw features; BMN changes the covariance features but not the semicovariance ones; the loader aligns `features/denoised/` to X and fills gaps with raw values; stage 1b scores both sets with separate fits |
 | LW benchmark | δ = 0 / 1 give the sample correlation / the month's mean; tuning recovers a planted (k, δ); SC_<k> columns join the candidates; every model gets R²_rel against both benchmarks and the BLT lasso row is present |
 
 Done means: all tests pass, `pytest` runs in under 5 minutes, and `examples/run_synthetic.py` prints the per-window selection table, the ablation table and the out-of-sample report with significance tests.
@@ -672,7 +695,7 @@ Six milestones; each ends with its tests passing before the next starts.
 4. **Model tree**: `ModelTree` with leaf-regression CART splits, inner-fold validation and pruning; full `LocalLinearTree` per time cluster; per-leaf penalty tuning.
 5. **Leg 1 and significance**: `TreeLeg` (GBT, RF) per state; `significance/` (Diebold–Mariano, Clark–West, Driscoll–Kraay coefficient tests with sample splitting and the window stability summary, leaf equality).
 6. **Search and rolling**: `GridSearch` with caching and ablation per window; `RollingRunner` over 23 windows; `CorrelationForecaster`; out-of-sample report; a full-size (n = 500) run on synthetic data.
-7. **v3.2 extensions**: HMM input sets and diagnostics; penalized split criterion with nested-path size selection; the `leg2` space and coordinate search; the LW-shrinkage benchmark and the sample-correlation build; tree-size reports.
+7. **v3.2 extensions**: HMM input sets and diagnostics; penalized split criterion with nested-path size selection; the `leg2` space and coordinate search; the LW-shrinkage benchmark and the sample-correlation build; tree-size reports; the BMN-denoised feature set for Leg 2.
 
 ## Consistency with the feature pipeline
 

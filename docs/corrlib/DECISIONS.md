@@ -315,6 +315,17 @@ conflict.
     too slow, so the path scores every size up to 30 and 30 log-spaced sizes beyond
     (`max_path_evals = 60`), and k* is the fewest leaves within `cv_tol` among the sizes scored.
 
+46. **Denoised features as a Leg 2 feature set.** The team's denoising runs on Drive cover only the
+    244-stock balanced panel and store daily correlations, not the point-in-time universe; the
+    point-in-time runs (`feature/denoising-pit`) were not available. The 15-minute BMN estimator
+    is short (plain sums, rᵀr pilot, Bai–Ng K), so it is ported to `saf/denoise.py` and run on the
+    daily return blocks already built for the raw features: same returns, same point-in-time
+    universe, no download. Parity with the pipeline's `bmn_factor` is tested on synthetic days.
+    Daily matrices are stored per month on that month's stocks (~4.6 GB) instead of one
+    union-universe store (~30 GB). The denoised set replaces Leg 2's features only: the target,
+    HAR, LW and Leg 1 stay raw, so R² is comparable, and the switch is a searched, ablated
+    component. QMLE is not used (noise not identified at 15 minutes, not PSD).
+
 ## Further work
 
 - The spec's regime further work: forecasted month mix, soft memberships, other or several
