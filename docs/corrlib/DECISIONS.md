@@ -365,6 +365,14 @@ conflict.
     parallel map was cancelled). `modal deploy` then `--stage fit --spawn` submits each window to
     the deployed app and returns; the fits run on their own (`make modal-fit`).
 
+50. **Cut the Leg 2 search for cost.** The first full `leg2` run with growing trees (DECISIONS 49)
+    took 10 to 30 minutes per tree on 8 CPUs, and after 1h45 each window had fitted only about
+    four of its trees; it stopped there on the Modal account's spend limit. Every 100-leaf
+    tree that finished kept 4 to 18 leaves on the inner-fold path (once 89 to 100), so a 500-leaf
+    ceiling buys little. `leg2_space()` now has max leaves (1, 100) and grows the tree at λ_var
+    in {0, 1e-2, 1e-1} (one value per half decade dropped), a third of the stage-2 trees. Both
+    are arguments, so the full grid can be restored for one window.
+
 ## Further work
 
 - The spec's regime further work: forecasted month mix, soft memberships, other or several

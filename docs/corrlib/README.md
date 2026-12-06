@@ -65,7 +65,7 @@ validation and applied to test without refitting.
 4. **Search.** Staged per window (HMM K, BLT lasso benchmark, Leg 1, Leg 2, then the
    ablation of the components); grid search with every on/off permutation (`default`),
    random search over the same ranges with a one-at-a-time ablation (`fast`), or the Leg 2-only
-   staged coordinate search over 25-value penalty grids (`leg2`: HMM, tree of 100 or 500
+   staged coordinate search over 25-value penalty grids (`leg2`: HMM, tree of up to 100
    leaves, λ_var, λ, ρ sweeps, per-leaf tuning); simplest configuration within one HAC standard
    error of the best validation R²_rel against HAR.
 5. **Evaluation and tests.** Two benchmarks: HAR and LW-style shrinkage of a rolling k-day
