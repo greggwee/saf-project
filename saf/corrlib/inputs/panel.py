@@ -9,13 +9,23 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from functools import cached_property
+from itertools import pairwise
 
 import numpy as np
 import pandas as pd
 
 from ..names import ALL_FEATURES, HAR_COLS, SORT_COL
-from .windows import (BLOCKS, InputError, LabelIntervals, RollingConfig, Window, block_months, usability_reasons,
-                      calendar_labels)
+from .windows import (
+    BLOCKS,
+    InputError,
+    LabelIntervals,
+    RollingConfig,
+    Window,
+    assess_windows,
+    block_months,
+    calendar_labels,
+    usability_reasons,
+)
 
 INDEX_NAMES = ("t", "i", "j")
 
@@ -76,7 +86,11 @@ class Panel:
         return [w for w in self.windows if w.usable]
 
     def rows(self, months, require_y: bool = True) -> np.ndarray:
-        """Boolean mask of rows whose *target* month is in `months`."""
+        """Rows in target months, optionally requiring finite fitting/scoring labels.
+
+        Forecast callers must use ``require_y=False``: label availability never
+        defines the origin-feature universe.
+        """
         m = np.isin(self.target, np.asarray(months, dtype=np.int64))
         return m & self.has_y if require_y else m
 
@@ -108,6 +122,10 @@ def validate_inputs(p: Panel) -> None:
         raise InputError("X contains NaN or inf")
     if not np.isfinite(Z.to_numpy(np.float64)).all():
         raise InputError("Z contains NaN or inf")
+    if np.isinf(p.yv).any():
+        raise InputError("y contains inf; only NaN may denote an unknown target")
+    if (np.abs(p.yv[p.has_y]) > 1).any():
+        raise InputError("observed y correlations must lie in [-1, 1]")
     missing = [c for c in p.har_cols if c not in X.columns]
     if missing:
         raise InputError(f"har_cols not in X: {missing}")
@@ -144,7 +162,13 @@ def _validate_windows(p: Panel) -> None:
                                  + r.replace("train n_months", "train block shorter than min_train_months:")
                                     .replace("val n_months", "val block is not full:")
                                     .replace("test n_months", "test block is not full:"))
-    for a, b in zip(ws, ws[1:]):
+        # A supplied splits.json (or a direct Panel) cannot certify itself by
+        # claiming counts that are not present in its actual features/labels.
+        assessed = assess_windows([w], p.target, p.has_y, p.label_intervals, cfg)[0]
+        if w.usable and not assessed.usable:
+            raise InputError(f"window {w.window} is marked usable but actual panel availability: "
+                             f"{assessed.reason}")
+    for a, b in pairwise(ws):
         if b.window != a.window + 1:
             raise InputError("windows must be listed in order")
         if b.test[0] != a.test[1] + 1:
@@ -160,6 +184,12 @@ def _validate_windows(p: Panel) -> None:
         if len(inside) == 0 or inside[0].to_period("M") != w.train[0] - 1 \
                 or inside[-1].to_period("M") != w.train[1]:
             raise InputError(f"window {w.window}: daily M does not cover its train period")
+        origins = np.concatenate([w.months(b) - 1 for b in BLOCKS])
+        present = dates.to_period("M").asi8
+        missing = np.unique(origins[~np.isin(origins, present)])
+        if len(missing):
+            raise InputError(f"window {w.window}: daily M does not cover every origin month; "
+                             f"missing {[str(pd.Period(ordinal=int(m), freq='M')) for m in missing]}")
 
 
 def _validate_purge(p: Panel) -> None:

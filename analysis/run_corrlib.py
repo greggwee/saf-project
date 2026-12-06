@@ -12,8 +12,10 @@ process or Modal container and the out-of-sample evaluation runs once on the sav
 On Modal (parallel windows): see analysis/modal_corrlib.py.
 """
 import argparse
+import json
 import logging
 import pickle
+import shutil
 import sys
 import time
 from pathlib import Path
@@ -24,7 +26,16 @@ if str(ROOT) not in sys.path:
 
 import pandas as pd  # noqa: E402
 
-from saf.corrlib import from_corrforecast, validate_inputs, write_corrforecast_predictions  # noqa: E402
+from saf.corrlib import (  # noqa: E402
+    from_corrforecast,
+    validate_inputs,
+    write_corrforecast_predictions,
+)
+from saf.corrlib.inputs.provenance import (
+    input_fingerprint,
+    require_origin_coverage,
+    require_saved_input_match,  # noqa: E402
+)
 from saf.corrlib.search import RollingRunner, SearchSpace, params  # noqa: E402
 
 INPUTS = ROOT / "data" / "model_inputs"
@@ -64,12 +75,19 @@ def usable_windows(inputs):
 def fit_window(inputs, window, out, space="fast"):
     """Search, select and forecast one window; pickle its ``WindowResult``. Returns the path."""
     t0 = time.time()
+    path = window_path(out, window)
+    if path.exists():
+        raise FileExistsError(f"Preserve the previous fit: use a fresh results folder ({path}).")
+    require_origin_coverage(inputs)
+    fingerprint = input_fingerprint(inputs)
     panel = from_corrforecast(inputs, windows=[window])
     runner = RollingRunner(panel, search_space(space), [window], warm_start=False).run()
-    path = window_path(out, window)
+    if fingerprint != input_fingerprint(inputs):
+        raise ValueError("Model inputs/source changed during fitting; discard this fit and rerun.")
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "wb") as f:
-        pickle.dump({"space": space, "result": runner.results[0]}, f)
+        pickle.dump({"space": space, "result": runner.results[0],
+                     "input_fingerprint": fingerprint}, f)
     log.info("window %d: %s in %.0f s -> %s", window, runner.results[0].selected.label(), time.time() - t0, path)
     return path
 
@@ -80,6 +98,14 @@ def evaluate(inputs, out, space="fast"):
     if not files:
         raise SystemExit(f"no window_*.pkl in {out}")
     saved = [pickle.loads(f.read_bytes()) for f in files]
+    require_origin_coverage(inputs)
+    fingerprint = input_fingerprint(inputs)
+    for path, item in zip(files, saved):
+        require_saved_input_match(item, fingerprint, context=path.name)
+        if item.get("space") != space:
+            raise ValueError(f"{path.name}: saved search space differs from --space={space}.")
+    incomplete = Path(out) / ".incomplete_export"
+    incomplete.touch()
     results = sorted((s["result"] for s in saved), key=lambda r: r.window)
     panel = from_corrforecast(inputs, validate=False)
     validate_inputs(panel)
@@ -93,8 +119,21 @@ def evaluate(inputs, out, space="fast"):
     (out / "notes.txt").write_text("\n".join(rep["notes"]) + f"\nn_test_months: {rep['n_test_months']}\n")
     preds = runner.predictions()
     wins = [w for w in panel.windows if w.window in {r.window for r in results}]
+    if fingerprint != input_fingerprint(inputs):
+        raise ValueError("Model inputs/source changed during evaluation; discard these outputs and rerun.")
     # Downstream comparisons need the selected model AND its saved benchmarks.
     write_corrforecast_predictions(out / "predictions", preds, panel.y.reindex(preds.index), wins, caps=panel.caps)
+    provenance = {"input_fingerprint": fingerprint,
+                  "window_files": [p.name for p in files], "search_space": space,
+                  "target_policy": "Keep origin-eligible forecasts; score finite targets only",
+                  "certifies_point_in_time": False,
+                  "status": "Exact vintage recorded; membership, feature publication timing and "
+                            "realized terminal-return coverage still require independent validation."}
+    (out / "predictions" / "input_provenance.json").write_text(json.dumps(provenance, indent=2) + "\n")
+    origin = Path(inputs) / "features" / "origin_universe.parquet"
+    if origin.exists():
+        shutil.copy2(origin, out / "predictions" / "origin_universe.parquet")
+    incomplete.unlink()
     log.info("evaluated %d windows, %d test months -> %s", len(results), rep["n_test_months"], out)
     return rep
 

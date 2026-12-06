@@ -8,16 +8,26 @@ import numpy as np
 import pandas as pd
 
 from ..assembly import project_predictions
-from ..evaluation.metrics import (cross_stock_dm, monthly_loss, relative_r2, report, subperiod_labels,
-                                  value_weights)
-from ..grouping import build_split_vars
+from ..evaluation.metrics import (
+    cross_stock_dm,
+    monthly_loss,
+    relative_r2,
+    report,
+    subperiod_labels,
+    value_weights,
+)
 from ..inputs.panel import Panel
 from ..models.base import origin_ordinals
 from ..models.har import HARModel
 from ..models.local_linear import LocalLinearTree
 from ..names import ALL_FEATURES
-from ..significance import (clark_west, coefficient_stability, coefficient_tests, diebold_mariano,
-                            leaf_equality_test)
+from ..significance import (
+    clark_west,
+    coefficient_stability,
+    coefficient_tests,
+    diebold_mariano,
+    leaf_equality_test,
+)
 from .grid import GridSearch, SearchResult
 from .space import COMPONENTS, Config, SearchSpace
 
@@ -57,7 +67,7 @@ class RollingRunner:
         self.results: list[WindowResult] = []
         self._evaluated = False
 
-    def run(self) -> "RollingRunner":
+    def run(self) -> RollingRunner:
         warm = {}
         for w in self.windows:
             gs = GridSearch(self.panel, w, self.space, warm_starts=warm if self.warm_start else None,
@@ -159,7 +169,8 @@ class RollingRunner:
         if external is not None:
             preds = preds.join(external, how="left")
         y = p.y.reindex(preds.index)
-        keep = y.notna()
+        keep = np.isfinite(y)
+        n_forecast, n_unlabeled = len(preds), int((~keep).sum())
         preds, y = preds[keep], y[keep]
         caps = p.caps.reindex(preds.index) if p.caps is not None else None
         vw = value_weights(caps) if caps is not None else None
@@ -171,8 +182,9 @@ class RollingRunner:
                 continue
             row = {"model": c, "period": "full", "R2_EW": relative_r2(preds[c], preds["HAR"], y),
                    "R2_VW": relative_r2(preds[c], preds["HAR"], y, vw) if vw is not None else np.nan}
-            dm = diebold_mariano(loss[c], loss["HAR"])
-            row.update({"DM_stat": dm.stat, "DM_p": dm.p_value, "T": dm.T,
+            dm = diebold_mariano(loss[c], loss["HAR"]) if len(y) else None
+            row.update({"DM_stat": dm.stat if dm else np.nan, "DM_p": dm.p_value if dm else np.nan,
+                        "T": dm.T if dm else 0,
                         "BLT_DM_EW": cross_stock_dm(preds[c], preds["HAR"], y),
                         "BLT_DM_VW": cross_stock_dm(preds[c], preds["HAR"], y, vw) if vw is not None else np.nan})
             r2.append(row)
@@ -208,7 +220,10 @@ class RollingRunner:
             "leaf_equality": pd.DataFrame([x for r in self.results for x in r.leaf_tests]),
             "regimes": pd.DataFrame([{"window": r.window, **r.regime_summary} for r in self.results]),
             "notes": self._notes(),
-            "n_test_months": int(len(loss["HAR"])),
+            "n_test_months": len(loss["HAR"]),
+            "n_test_forecast_rows": n_forecast,
+            "n_test_scored_rows": len(y),
+            "n_test_unlabeled_rows": n_unlabeled,
         }
         return self.report_
 
@@ -225,8 +240,11 @@ class RollingRunner:
             notes.append(f"dropped windows {dropped}: out-of-sample metrics cover the usable test months only")
         if self.refit:
             notes.append("refit_on_train_plus_val=True: legs refitted on train + validation (HMM not)")
-        n_nan = self.panel.meta.get("n_test_rows_nan_target", 0) if hasattr(self.panel, "meta") else 0
-        notes.append(f"test rows dropped for a NaN target: {n_nan}")
+        if self.results:
+            idx = pd.concat([r.test_pred for r in self.results]).index
+            n_nan = int((~np.isfinite(self.panel.y.reindex(idx))).sum())
+            notes.append(f"test forecasts retained with unknown targets: {n_nan}; "
+                         "excluded only from realized-label scoring")
         return notes
 
     def selection_table(self) -> pd.DataFrame:
@@ -255,7 +273,10 @@ class RollingRunner:
             if big:
                 b, s = pd.concat(big), pd.concat(small)
                 yy = y.reindex(b.index)
-                p_test = clark_west(monthly_loss(s, yy), monthly_loss(b, yy), s, b).p_value
+                keep = np.isfinite(yy) & np.isfinite(b) & np.isfinite(s)
+                if keep.any():
+                    b, s, yy = b[keep], s[keep], yy[keep]
+                    p_test = clark_west(monthly_loss(s, yy), monthly_loss(b, yy), s, b).p_value
             pooled.append({"window": "pooled", "component": comp, "best_on": d["best_on"].mean(),
                            "best_off": d["best_off"].mean(), "diff": d["diff"].mean(),
                            "cw_p_value": p_test, "kept": d["kept"].mean()})

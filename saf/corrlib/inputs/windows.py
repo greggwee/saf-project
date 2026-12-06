@@ -68,6 +68,8 @@ class Window:
     reason: str | None = None
     n_purged_rows: int = 0
     embargo_months: int = 0
+    n_feature_months: dict = field(default_factory=dict, compare=False)
+    n_labeled_months: dict = field(default_factory=dict, compare=False)
 
     def range(self, block: str) -> tuple[pd.Period, pd.Period]:
         return getattr(self, block)
@@ -86,6 +88,7 @@ class Window:
             a, z = self.range(b)
             return {"start": str(a), "end": str(z), "n_months": self.n_months.get(b)}
         return {"window": self.window, "train": blk("train"), "val": blk("val"), "test": blk("test"),
+                "n_feature_months": self.n_feature_months, "n_labeled_months": self.n_labeled_months,
                 "n_purged_rows": self.n_purged_rows, "usable": self.usable, "reason": self.reason}
 
 
@@ -193,27 +196,40 @@ def usability_reasons(w: Window, n_months: dict, labels: LabelIntervals, cfg: Ro
 
 def assess_windows(windows: list[Window], target_months: np.ndarray, has_y: np.ndarray,
                    labels: LabelIntervals, cfg: RollingConfig) -> list[Window]:
-    """Fill n_months, n_purged_rows, usable and reason the way corrforecast writes splits.json.
+    """Assess fitting labels and forecasting features independently.
 
-    target_months: target-month ordinal per panel row; has_y: row has a finite target.
+    Every panel row must already have eligible origin features. ``n_months``
+    counts finite-label months for train/validation and feature months for test;
+    a test block never needs labels. The two explicit count dictionaries retain
+    both kinds of availability after the planned-calendar purge. Saved usability
+    flags and counts are recomputed, so old target-filtered splits cannot decide
+    which origin rows receive forecasts.
     """
-    tm = np.asarray(target_months, dtype=np.int64)[np.asarray(has_y, bool)]
-    present, counts = np.unique(tm, return_counts=True)
-    per_month = dict(zip(present.tolist(), counts.tolist()))
+    tm = np.asarray(target_months, dtype=np.int64)
+    has_y = np.asarray(has_y, bool)
+    if tm.ndim != 1 or has_y.shape != tm.shape:
+        raise InputError("target_months and has_y must be aligned one-dimensional arrays")
+    feature_months = set(np.unique(tm).tolist())
+    present, counts = np.unique(tm[has_y], return_counts=True)
+    labeled_counts = dict(zip(present.tolist(), counts.tolist()))
     out = []
     for w in windows:
         w = replace(w, embargo_months=cfg.embargo_months)
-        n, purged = {}, 0
+        n, nf, ny, purged = {}, {}, {}, 0
         for b in BLOCKS:
-            raw = [m for m in w.months(b) if m in per_month]
+            raw = w.months(b)
             kept = set(block_months(w, b, labels).tolist())
-            n[b] = sum(1 for m in raw if m in kept)
-            purged += sum(per_month[m] for m in raw if m not in kept)
+            nf[b] = sum(1 for m in raw if m in kept and m in feature_months)
+            ny[b] = sum(1 for m in raw if m in kept and m in labeled_counts)
+            n[b] = nf[b] if b == "test" else ny[b]
+            if b != "test":
+                purged += sum(labeled_counts.get(m, 0) for m in raw if m not in kept)
         reasons = usability_reasons(w, n, labels, cfg)
         if not reasons and n["train"] < cfg.train_months:
             log.warning("window %d: short train block (%d < %d months), accepted",
                         w.window, n["train"], cfg.train_months)
-        out.append(replace(w, n_months=n, n_purged_rows=purged, usable=not reasons,
+        out.append(replace(w, n_months=n, n_feature_months=nf, n_labeled_months=ny,
+                           n_purged_rows=purged, usable=not reasons,
                            reason="; ".join(reasons) or None))
     return out
 
