@@ -4,7 +4,7 @@ Dec 5, 2026.
 
 - v1: the original spec. Its implementation is `corrlib.zip`, the same code as the `Anthony_Model_training` branch of `greggwee/saf-project`.
 - v2: the whiteboard brainstorm (two legs per regime, tanh link, cross-leaf variance penalty, ablation, significance tests).
-- v3.2 (this version): the HMM can read other daily input sets (`regime="hmmK:<set>"`), with per-window diagnostics before any search; Leg 2's tree can split on the same penalized objective as the leaf fit (penalized CART, size chosen on the nested path of subtrees); a Leg 2-only search space (`leg2`) with fixed settings, 25-value penalty grids and a staged coordinate search; a second benchmark, LW-style shrinkage of a rolling k-day sample correlation, so every model gets an R²_rel against HAR and against LW; tree-size logging and a 500-leaf ceiling; Leg 2 can be fitted on features rebuilt from BMN-denoised daily covariances (a searched component). Decisions 16a and 42–46 in `DECISIONS.md`.
+- v3.2 (this version): the HMM can read other daily input sets (`regime="hmmK:<set>"`), with per-window diagnostics before any search; Leg 2's tree can split on the same penalized objective as the leaf fit (penalized CART, size chosen on the nested path of subtrees); a Leg 2-only search space (`leg2`) with fixed settings, 15-value penalty grids (25 until DECISIONS 51) and a staged coordinate search; a second benchmark, LW-style shrinkage of a rolling k-day sample correlation, so every model gets an R²_rel against HAR and against LW; tree-size logging and a 500-leaf ceiling; Leg 2 can be fitted on features rebuilt from BMN-denoised daily covariances (a searched component). Decisions 16a and 42–46 in `DECISIONS.md`.
 - v3.1: the number of HMM states K is a hyperparameter chosen on validation; the Leg 2 model tree splits the feature space (not the stock characteristics); Leg 2 training is subject to the PSD constraint (augmented Lagrangian, next to the existing penalties); hyperparameter ranges reviewed on the first full run, with grid search (`default`) and random search (`fast`) over the same ranges; result tables define every row and column. Decisions 35–41 in `DECISIONS.md`.
 - v3: consistency with the feature pipeline on the `feature/correlation-forecasting-pipeline` branch (package `corrforecast`). The model now runs on its monthly pair panel, uses a rolling scheme of 4 years train, 1 year validation and 6 months test, and fits the HMM in the train window and tunes it on validation.
 
@@ -596,15 +596,15 @@ Grouped as on the whiteboard: 1 = HMM, 2.1 = Leg 1 (tree models), 2.2 = Leg 2 (m
 
 | Parameter | Grid (`leg2`) |
 | --- | --- |
-| λ^var (tree on only) | **0** and 24 log-spaced values 1e-2 … 1e2 (25) |
-| λ | **0** and 24 log-spaced values 1e-5 … 1e-1 (25) |
-| ρ (λ > 0 only) | 0, 0.04, …, 1 (26) |
+| λ^var (tree on only) | **0** and 14 log-spaced values 1e-2 … 1e2 (15; DECISIONS 51) |
+| λ | **0** and 14 log-spaced values 1e-5 … 1e-1 (15) |
+| ρ (λ > 0 only) | 0, 1/14, …, 1 (15; includes 0.5) |
 | Per-leaf (λ_l, ρ_l) | the same λ and ρ grids per leaf, within the per-leaf time budget |
 | Tree growth floor `min_rel_gain`; full re-scoring every ×`refresh_growth` leaves | 1e-7; 1.1 (fixed) |
 | Elastic net λ while growing the tree (`split_lam`) | 0 (fixed; λ is tuned on the fixed tree in step 3) |
 | λ^var of the tree growth (`split_lam_var`, penalized splits) | 0, 1e-2, 1e-1 (3; one tree each; DECISIONS 50) |
 
-The joint grid has about 15,000 penalty settings, so the search is staged (coordinate search): 1. HMM on/off at λ = 1e-3, ρ = 0.5, one leaf; 2. tree on/off: one tree per λ_var of growth in {0, 1e-2, 1e-1} (`split_lam_var`), the best one then fixed; 3. sweeps of λ_var, then λ, then ρ over their whole grids, the others at the current best, twice; 4. per-leaf tuning on/off; 5. one-at-a-time ablation of hmm, tree, var, enet, per_leaf, then the selection rule below, counting only those five components.
+The joint grid has about 3,400 penalty settings (15 × 15 × 15), so the search is staged (coordinate search): 1. HMM on/off at λ = 1e-3, ρ = 0.5, one leaf; 2. tree on/off: one tree per λ_var of growth in {0, 1e-2, 1e-1} (`split_lam_var`), the best one then fixed; 3. sweeps of λ_var, then λ, then ρ over their whole grids, the others at the current best, twice; 4. per-leaf tuning on/off; 5. one-at-a-time ablation of hmm, tree, var, enet, per_leaf, then the selection rule below, counting only those five components.
 
 Ranges were reviewed on the first full run (DECISIONS 39): λ ≥ 0.1 zeroes every slope on standardised features and λ_var < 1e-2 has no effect, so those values were null in disguise; the relevance of every value is reported after each run (`hyperparameters.csv`: best validation R² with the value, gap to the window's best, share of windows selecting it).
 

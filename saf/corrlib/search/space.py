@@ -323,9 +323,9 @@ def log_grid(lo: float, hi: float, n: int = 24, zero: bool = True) -> tuple:
 
 
 #: Leg 2 grids of the restricted search (DECISIONS.md, "Leg 2 grid").
-LAM_VAR_GRID = log_grid(1e-2, 1e2)                         # 25 values
-LAM_GRID = log_grid(1e-5, 1e-1)                            # 25 values
-RHO_GRID = tuple(_sig(0.04 * i) for i in range(26))        # 0, 0.04, ..., 1 (26 values)
+LAM_VAR_GRID = log_grid(1e-2, 1e2, 14)                     # 15 values (DECISIONS 51)
+LAM_GRID = log_grid(1e-5, 1e-1, 14)                        # 15 values
+RHO_GRID = tuple(_sig(i / 14) for i in range(15))          # 0, 0.071, ..., 1 (15 values)
 LEG2_SPLIT_LAM_VAR = (0.0, 1e-2, 1e-1)                     # growth λ_var in leg2 (DECISIONS 50)
 LEG2_COMPONENTS = ("hmm", "tree", "var", "enet", "per_leaf", "denoised")
 

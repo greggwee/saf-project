@@ -373,6 +373,12 @@ conflict.
     in {0, 1e-2, 1e-1} (one value per half decade dropped), a third of the stage-2 trees. Both
     are arguments, so the full grid can be restored for one window.
 
+51. **15-value penalty grids.** For the same cost reason, the `leg2` sweeps of stage 3 use
+    15 values per penalty instead of 25 (λ_var, λ) and 26 (ρ): 0 and 14 log-spaced values over
+    the same ranges (1e-2 … 1e2, 1e-5 … 1e-1; about 0.29 decades apart), and ρ = 0, 1/14, …, 1,
+    which keeps 0.5 (stage 1's ρ). The ranges are unchanged, only the spacing is coarser; the
+    joint grid drops from ~15,000 to ~3,400 settings and each sweep pass from 76 to 45 fits.
+
 ## Further work
 
 - The spec's regime further work: forecasted month mix, soft memberships, other or several

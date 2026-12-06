@@ -41,7 +41,7 @@ def search_space(name, hmm_inputs=("A",)):
     window on the full panel). ``fast``: random search over the same ranges, a few draws per stage
     and a one-at-a-time ablation (tens of minutes per window). ``smoke``: tiny, for tests.
     ``leg2``: Leg 2 only (Leg 1 off, tanh, PSD, 100-leaf penalized tree, 60,000 pairs), staged
-    coordinate search over 25-value penalty grids (``saf.corrlib.search.leg2_space``).
+    coordinate search over 15-value penalty grids (``saf.corrlib.search.leg2_space``).
     ``hmm_inputs``: HMM input sets compared in stage 1 (saf.corrlib.regime.inputs; "A" = rc_ew alone).
     """
     space = _named_space(name)

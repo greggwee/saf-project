@@ -297,11 +297,11 @@ def test_leg2_space_grids():
     from saf.corrlib.search import leg2_space
     from saf.corrlib.search.space import LAM_GRID, LAM_VAR_GRID, RHO_GRID
     sp = leg2_space()
-    assert len(sp.lam_var) == len(sp.lam) == 25 and len(sp.rho) == 26
+    assert len(sp.lam_var) == len(sp.lam) == len(sp.rho) == 15
     assert sp.lam_var == LAM_VAR_GRID and sp.lam == LAM_GRID and sp.rho == RHO_GRID
     assert sp.lam_var[0] == 0.0 and sp.lam_var[1] == 0.01 and sp.lam_var[-1] == 100.0
     assert sp.lam[0] == 0.0 and sp.lam[1] == 1e-5 and sp.lam[-1] == 0.1
-    assert sp.rho[0] == 0.0 and sp.rho[1] == 0.04 and sp.rho[-1] == 1.0
+    assert sp.rho[0] == 0.0 and sp.rho[1] == 0.071 and 0.5 in sp.rho and sp.rho[-1] == 1.0
     assert all(np.diff(g).min() > 0 for g in (sp.lam_var, sp.lam, sp.rho))
     assert all(float(f"{v:.2g}") == v for v in sp.lam_var + sp.lam + sp.rho)      # 2 significant digits
     assert sp.leg1 == [] and sp.leg1_kinds == () and sp.link == ("tanh",) and sp.psd == (True,)
