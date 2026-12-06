@@ -422,3 +422,65 @@ def test_all_four_sections_full_native_universe_and_future_invariance(
     risk_b = altered["risk_input_diagnostics"].query("target_month == @first")
     np.testing.assert_array_equal(risk_a.annual_variance, risk_b.annual_variance)
     assert len(list(native_months(root))) == 76
+
+
+def test_nullable_future_labels_preserve_all_causal_native_outputs(native_example, tmp_path):
+    root, native, archive, config = native_example
+    baseline = run_full_universe(root, native, tmp_path / "complete", config)
+    changed = archive.copy()
+    targets = pd.PeriodIndex(changed.target_month, freq="M")
+    # Both current label values and their availability vary; forecasts, current
+    # membership, capitalization and realized returns remain exactly fixed.
+    changed["target"] *= -0.5
+    changed.loc[targets.year >= config.first_test_year, "target"] = np.nan
+    changed.loc[changed.index[0], "target"] = np.nan
+    modified_root = tmp_path / "nullable_archive"
+    _write_archive(modified_root, changed)
+    loaded = list(native_months(modified_root))
+    assert sum(len(frame) for _, frame in loaded) == len(archive)
+    assert sum(frame.target.isna().sum() for _, frame in loaded) == changed.target.isna().sum()
+    actual = run_full_universe(modified_root, native, tmp_path / "nullable", config)
+    for table in [
+        "monthly_dataset", "premium_predictions", "premium_regressions",
+        "market_decisions", "market_daily", "market_summary",
+        "risk_input_diagnostics", "universe_coverage",
+    ]:
+        pd.testing.assert_frame_equal(actual[table], baseline[table], check_exact=True)
+    for table, column in [
+        ("gmv_targets", "strategy"), ("gmv_daily", "strategy"),
+        ("gmv_summary", "strategy"), ("optimizer_certificates", "strategy"),
+        ("covariance_diagnostics", "model"),
+    ]:
+        expected = baseline[table].loc[baseline[table][column] != "oracle_correlation"].reset_index(drop=True)
+        pd.testing.assert_frame_equal(actual[table], expected, check_exact=True)
+    assert set(actual["gmv_targets"].groupby(["strategy", "target_month"]).stock.nunique()) == {6}
+    assert not actual["oracle_correlation_availability"].included_in_ledger.any()
+    assert actual["loss_difference_intervals"].empty
+    assert actual["accuracy_inference_availability"].iloc[0].status == "unavailable_missing_label_months"
+    assert actual["monthly_accuracy"].mse.isna().all()
+    assert set(actual["monthly_accuracy"].n_pairs) == {0}
+    assert set(actual["accuracy_summary"].n_months) == {0}
+    assert actual["label_coverage_all_months"].n_missing_labels.sum() == changed.target.isna().sum()
+
+
+@pytest.mark.parametrize("column,value,pattern", [
+    ("target", np.inf, "infinity"),
+    ("target", -1.01, "between -1 and 1"),
+    ("corrlib", np.nan, "missing forecasts"),
+    ("target_month", None, "missing dates"),
+])
+def test_native_reader_rejects_invalid_labels_and_missing_forecasts(
+    tmp_path, column, value, pattern
+):
+    frame = pd.DataFrame({
+        "month": ["2020-01"], "target_month": ["2020-02"],
+        "i": [11], "j": [22], "target": [0.1], "corrlib": [0.2],
+        "cap_i": [1.0], "cap_j": [2.0],
+    })
+    # Keep the partition name valid even when testing a missing target date.
+    folder = tmp_path / "year=2020"
+    folder.mkdir()
+    frame.loc[0, column] = value
+    frame.to_parquet(folder / "part.parquet", index=False)
+    with pytest.raises(ValueError, match=pattern):
+        list(native_months(tmp_path))

@@ -79,13 +79,16 @@ def build_gmv_targets(
     lookback: int = 252,
     max_weight: float = 0.25,
     realized_correlations: pd.DataFrame | None = None,
+    include_correlation_oracle: bool = True,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Build causal model weights, plus explicitly labelled hindsight benchmarks.
 
     The forecast table at t defines the universe. Missing future returns never
     remove an asset. Both correlation models use the same trailing daily variances.
     The oracle variants are isolated in this function from the causal forecasts.
-    The correlation oracle uses supplied pair targets when available. The full
+    The correlation oracle uses supplied pair targets when available. If any
+    supplied label is missing, omit that hindsight strategy for the whole
+    comparison while retaining every causal forecast asset. The full
     covariance oracle uses the supplied covariance store, else future daily-close
     sample covariance. Intraday pair targets and daily-close covariance can differ.
     """
@@ -95,6 +98,19 @@ def build_gmv_targets(
     reserved = {"equal_weight", "oracle_correlation", "oracle_full_cov"}
     if reserved.intersection(forecasts.model.unique()):
         raise ValueError("A supplied model name conflicts with a GMV benchmark.")
+    if realized_correlations is not None:
+        from saf.evaluation.accuracy import validate_realized
+
+        realized_correlations = validate_realized(
+            realized_correlations, allow_missing_labels=True
+        )
+        keys = ["target_month", "stock_i", "stock_j"]
+        support = forecasts[keys].drop_duplicates().merge(
+            realized_correlations[keys + ["realized_correlation"]],
+            on=keys, how="left", validate="one_to_one",
+        )
+        if support.realized_correlation.isna().any():
+            include_correlation_oracle = False
     for target_month, frame in forecasts.groupby("target_month", sort=True):
         asof = target_month - 1
         assets = sorted(set(frame.stock_i) | set(frame.stock_j))
@@ -130,7 +146,7 @@ def build_gmv_targets(
         realized_sd = np.sqrt(np.diag(realized))
         future_cov_corr, _ = repair_correlation(realized / np.outer(realized_sd, realized_sd))
         oracle_corr = future_cov_corr
-        if realized_correlations is not None:
+        if include_correlation_oracle and realized_correlations is not None:
             observed = realized_correlations.loc[realized_correlations.target_month == target_month]
             observed = observed.loc[observed.stock_i.isin(assets) & observed.stock_j.isin(assets)]
             oracle_corr, _ = repair_correlation(
@@ -155,7 +171,8 @@ def build_gmv_targets(
                     "n_assets": len(assets),
                 }
             )
-        covariances["oracle_correlation"] = oracle_corr * np.outer(sd, sd)
+        if include_correlation_oracle:
+            covariances["oracle_correlation"] = oracle_corr * np.outer(sd, sd)
         covariances["oracle_full_cov"] = future_cov_corr * np.outer(realized_sd, realized_sd)
         for strategy, cov in covariances.items():
             weights = solve_gmv(cov, max_weight)

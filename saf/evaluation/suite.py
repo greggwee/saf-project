@@ -14,7 +14,7 @@ import numpy as np
 import pandas as pd
 
 from saf.evaluation.accuracy import (
-    block_bootstrap_comparison,
+    accuracy_bootstrap_with_availability,
     calibration_bins,
     compare_correlation_forecasts,
 )
@@ -103,7 +103,7 @@ def run_evaluation(
     evaluated, monthly_accuracy, accuracy_summary, pair_accuracy = compare_correlation_forecasts(
         test, inputs.realized, config.benchmark
     )
-    intervals = block_bootstrap_comparison(
+    inference = accuracy_bootstrap_with_availability(
         monthly_accuracy,
         config.benchmark,
         config.block_months,
@@ -143,7 +143,24 @@ def run_evaluation(
         "monthly_accuracy": monthly_accuracy,
         "pair_accuracy": pair_accuracy,
         "forecast_vs_realized": evaluated,
-        "loss_difference_intervals": intervals,
+        **inference,
+        "label_coverage": (
+            evaluated.loc[evaluated.model == config.benchmark]
+            .groupby(["asof_month", "target_month"], sort=True)
+            .agg(
+                n_forecast_pairs=("correlation", "size"),
+                n_labelled_pairs=("realized_correlation", "count"),
+            ).reset_index()
+            .assign(
+                n_missing_labels=lambda x: x.n_forecast_pairs - x.n_labelled_pairs,
+                scoring_available=lambda x: x.n_labelled_pairs > 0,
+            )
+        ),
+        "oracle_correlation_availability": pd.DataFrame([{
+            "included_in_ledger": bool((targets.strategy == "oracle_correlation").any()),
+            "reason": "available" if (targets.strategy == "oracle_correlation").any()
+            else "unavailable_missing_future_labels",
+        }]),
         "calibration_bins": calibration_bins(evaluated),
         "covariance_diagnostics": covariance_diagnostics,
         "monthly_dataset": monthly_dataset,

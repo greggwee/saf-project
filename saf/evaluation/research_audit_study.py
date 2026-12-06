@@ -19,7 +19,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from saf.evaluation.accuracy import block_bootstrap_comparison
+from saf.evaluation.accuracy import accuracy_bootstrap_with_availability
 from saf.evaluation.corrlib import prediction_files
 from saf.evaluation.erp_inference_audit import audit_erp_predictions
 from saf.evaluation.gmv import repair_correlation, summarize_portfolios
@@ -533,17 +533,20 @@ def run_research_audit(
         )
         .reset_index()
     )
+    accuracy_inference = accuracy_bootstrap_with_availability(
+        test_stats["monthly_accuracy"], "intraday_persistence", 12,
+        config.bootstrap_repetitions, config.seed,
+    )
     tables = {
         "accuracy_summary": test_stats["accuracy_summary"],
         "accuracy_summary_all_months": all_stats["accuracy_summary"],
         "monthly_accuracy": test_stats["monthly_accuracy"],
-        "accuracy_loss_intervals_vs_intraday": block_bootstrap_comparison(
-            test_stats["monthly_accuracy"],
-            "intraday_persistence",
-            12,
-            config.bootstrap_repetitions,
-            config.seed,
-        ),
+        "accuracy_loss_intervals_vs_intraday": accuracy_inference["loss_difference_intervals"],
+        "accuracy_inference_availability": accuracy_inference["accuracy_inference_availability"],
+        "label_coverage": test_stats["label_coverage"],
+        "label_coverage_all_months": all_stats["label_coverage"],
+        "pair_label_coverage": test_stats["pair_label_coverage"],
+        "missing_label_pairs": all_stats["missing_label_pairs"],
         "premium_dataset": monthly,
         "premium_predictions": premium,
         "premium_scores": score_predictions(premium),

@@ -17,6 +17,7 @@ import pandas as pd
 import pyarrow.dataset as ds
 
 from saf.evaluation.corrlib import file_digest
+from saf.evaluation.labels import nullable_correlation_labels
 
 
 def export_saved_forecasts(
@@ -31,7 +32,10 @@ def export_saved_forecasts(
     model_inputs/features/pairs supplies realized target and optional origin caps.
     source_run/window_NNN.pkl supplies test_pred, test_har and optional family_preds.
     Security IDs are PERMNOs, not array offsets. Missing model rows are rejected.
-    The output does not infer causal eligibility from observed future outcomes.
+    Nullable outcomes remain present with ``has_target`` metadata. Saved fits
+    must match the exact frozen model-input/source fingerprint: re-exporting
+    legacy fits cannot repair previously omitted origin rows. The output does
+    not certify publication timing or infer eligibility from future outcomes.
     """
     models = ["corrlib", "HAR"] if models is None else models
     if len(models) < 2 or len(set(models)) != len(models):
@@ -49,6 +53,16 @@ def export_saved_forecasts(
         raise FileNotFoundError(
             "No saved window_*.pkl files. Summary CSVs alone cannot recover forecasts."
         )
+    # This operation runs inside the producing model environment; regular
+    # archive readers do not import model classes or load trusted pickles.
+    from saf.corrlib.inputs.provenance import (
+        input_fingerprint,
+        require_origin_coverage,
+        require_saved_input_match,
+    )
+
+    require_origin_coverage(model_inputs)
+    fingerprint = input_fingerprint(model_inputs)
     labels = ds.dataset(
         str(Path(model_inputs) / "features" / "pairs"), format="parquet", partitioning="hive"
     )
@@ -59,11 +73,12 @@ def export_saved_forecasts(
     destination.mkdir(parents=True, exist_ok=True)
     pending = destination / ".incomplete_export"
     pending.write_text("Export not complete. Do not evaluate these partitions yet.\n")
-    files, sources, seen, count = [], [], set(), 0
+    files, sources, seen, count, n_unlabeled = [], [], set(), 0, 0
     for path in windows:
         # Trusted producer-owned pickles only, in that run's matching code environment.
         with path.open("rb") as stream:
             saved = pickle.load(stream)
+        require_saved_input_match(saved, fingerprint, context=path.name)
         result = saved["result"]
         available = {
             "corrlib": result.test_pred,
@@ -103,10 +118,15 @@ def export_saved_forecasts(
         if truth.duplicated(["month", "i", "j"]).any():
             raise ValueError("Duplicate native model-input target rows.")
         frame = frame.merge(
-            truth, on=["month", "i", "j"], how="left", validate="one_to_one", sort=False
+            truth, on=["month", "i", "j"], how="left", validate="one_to_one", sort=False,
+            indicator="_input_row",
         )
-        if frame.target.isna().any():
-            raise ValueError("A stored forecast has no target in the supplied model-input vintage.")
+        if frame._input_row.ne("both").any():
+            raise ValueError("A stored forecast has no matching origin row in the supplied model-input vintage.")
+        frame = frame.drop(columns="_input_row")
+        frame["target"] = nullable_correlation_labels(frame.target)
+        frame["has_target"] = np.isfinite(frame.target)
+        n_unlabeled += int((~frame.has_target).sum())
         for name in models:
             values = available[name].reindex(index).to_numpy(dtype=float)
             if not np.isfinite(values).all() or (np.abs(values) > 1 + 1e-7).any():
@@ -129,12 +149,18 @@ def export_saved_forecasts(
         gc.collect()
     if not count:
         raise ValueError("The prespecified IDs have no stored test forecasts.")
+    if input_fingerprint(model_inputs) != fingerprint:
+        raise ValueError("Model inputs/source changed during export; discard this incomplete handoff and rerun.")
     metadata = {
         "forecast_kind": "stored_corrlib_forecasts",
         "forecast_description": "Exact stored projected test forecasts; exported without fitting or calling predict",
         "models": models,
         "assets": ids,
         "n_pair_month_rows": count,
+        "n_rows_with_unknown_targets": n_unlabeled,
+        "target_policy": "Retain all stored origin forecasts; score finite targets only",
+        "input_fingerprint": fingerprint,
+        "certifies_point_in_time": False,
         "target_start": str(min(seen)),
         "target_end": str(max(seen)),
         "source_run": str(source_run),

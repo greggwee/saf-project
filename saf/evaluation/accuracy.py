@@ -11,15 +11,19 @@ import numpy as np
 import pandas as pd
 
 from saf.evaluation.premium import validate_pair_forecasts
+from saf.evaluation.labels import nullable_correlation_labels
 
 
-def validate_realized(realized: pd.DataFrame) -> pd.DataFrame:
+def validate_realized(
+    realized: pd.DataFrame, *, allow_missing_labels: bool = False
+) -> pd.DataFrame:
     columns = ["target_month", "stock_i", "stock_j", "realized_correlation"]
     missing = sorted(set(columns) - set(realized.columns))
     if missing:
         raise ValueError(f"Realized correlations are missing columns: {missing}")
     frame = realized.copy()
-    if frame.empty or frame[columns].isna().any().any():
+    required = columns[:-1] if allow_missing_labels else columns
+    if frame.empty or frame[required].isna().any().any():
         raise ValueError("Realized correlations must be nonempty with no missing required values.")
     frame["target_month"] = pd.PeriodIndex(frame.target_month, freq="M")
     if frame.target_month.isna().any():
@@ -31,12 +35,9 @@ def validate_realized(realized: pd.DataFrame) -> pd.DataFrame:
     frame[["stock_i", "stock_j"]] = np.sort(frame[["stock_i", "stock_j"]].to_numpy(), axis=1)
     if frame.duplicated(["target_month", "stock_i", "stock_j"]).any():
         raise ValueError("Duplicate realized stock pair and month, including reversed pairs.")
-    frame["realized_correlation"] = pd.to_numeric(frame.realized_correlation, errors="raise")
-    if (
-        not np.isfinite(frame.realized_correlation).all()
-        or not frame.realized_correlation.between(-1, 1).all()
-    ):
-        raise ValueError("Realized correlations must be finite and between -1 and 1.")
+    frame["realized_correlation"] = nullable_correlation_labels(
+        frame.realized_correlation, "realized"
+    )
     return frame.sort_values(["target_month", "stock_i", "stock_j"]).reset_index(drop=True)
 
 
@@ -183,28 +184,39 @@ def compare_correlation_forecasts(
     """Join exact future outcomes and return pair-level, monthly, overall, pair scores.
 
     Every month is weighted equally; unique pairs within a month are weighted
-    equally. Every model must cover the same dates and pairs. Missing outcomes
-    raise an error rather than silently changing the evaluation sample.
+    equally. Every model must cover the same dates and pairs. Explicitly missing
+    future labels are retained in ``evaluated`` but excluded from every model's
+    scores using the same outcome mask. Entirely unlabelled months have zero
+    scored pairs and NaN scores. Missing realized-table rows still raise: supply
+    an explicit nullable label rather than silently omitting the forecast pair.
     """
     predictions = validate_pair_forecasts(forecasts)
-    observed = validate_realized(realized)
+    observed = validate_realized(realized, allow_missing_labels=True)
     if benchmark not in set(predictions.model):
         raise ValueError(f"The benchmark {benchmark!r} has no forecasts.")
     keys = ["target_month", "stock_i", "stock_j"]
-    evaluated = predictions.merge(observed, on=keys, how="left", validate="many_to_one")
-    if evaluated.realized_correlation.isna().any():
+    evaluated = predictions.merge(
+        observed, on=keys, how="left", validate="many_to_one", indicator=True
+    )
+    if (evaluated._merge != "both").any():
         raise ValueError("A forecast has no realized correlation for its target month and pair.")
+    evaluated = evaluated.drop(columns="_merge")
     evaluated["error"] = evaluated.correlation - evaluated.realized_correlation
     evaluated["squared_error"] = evaluated.error**2
     evaluated["absolute_error"] = evaluated.error.abs()
+    # The forecast average used in calibration is on the labelled sample only.
+    # ERP predictors are separately built from ALL valid forecast rows.
+    evaluated["_scored_forecast"] = evaluated.correlation.where(
+        evaluated.realized_correlation.notna()
+    )
     monthly = (
         evaluated.groupby(["model", "target_month"], sort=True)
         .agg(
-            n_pairs=("error", "size"),
+            n_pairs=("error", "count"),
             mse=("squared_error", "mean"),
             mae=("absolute_error", "mean"),
             bias=("error", "mean"),
-            forecast_average=("correlation", "mean"),
+            forecast_average=("_scored_forecast", "mean"),
             realized_average=("realized_correlation", "mean"),
         )
         .reset_index()
@@ -214,7 +226,7 @@ def compare_correlation_forecasts(
     records = []
     for name, group in monthly.groupby("model", sort=True):
         pair_count = (
-            evaluated.loc[evaluated.model == name, ["stock_i", "stock_j"]]
+            evaluated.loc[(evaluated.model == name) & evaluated.error.notna(), ["stock_i", "stock_j"]]
             .drop_duplicates()
             .shape[0]
         )
@@ -222,7 +234,7 @@ def compare_correlation_forecasts(
         records.append(
             {
                 "model": name,
-                "n_months": len(group),
+                "n_months": int(group.mse.notna().sum()),
                 "n_unique_pairs": pair_count,
                 "n_pair_months": int(group.n_pairs.sum()),
                 "mse": mse,
@@ -236,7 +248,7 @@ def compare_correlation_forecasts(
     pair_metrics = (
         evaluated.groupby(["model", "stock_i", "stock_j"], sort=True)
         .agg(
-            n_months=("error", "size"),
+            n_months=("error", "count"),
             mse=("squared_error", "mean"),
             mae=("absolute_error", "mean"),
             bias=("error", "mean"),
@@ -244,7 +256,7 @@ def compare_correlation_forecasts(
         .reset_index()
     )
     pair_metrics["rmse"] = np.sqrt(pair_metrics.mse)
-    return evaluated, monthly, metrics, pair_metrics
+    return evaluated.drop(columns="_scored_forecast"), monthly, metrics, pair_metrics
 
 
 def block_bootstrap_comparison(
@@ -301,7 +313,7 @@ def block_bootstrap_comparison(
 
 
 def calibration_bins(evaluated: pd.DataFrame) -> pd.DataFrame:
-    frame = evaluated.copy()
+    frame = evaluated.loc[evaluated.realized_correlation.notna()].copy()
     frame["forecast_bin"] = pd.cut(
         frame.correlation, bins=np.linspace(-1, 1, 11), include_lowest=True
     )
@@ -314,3 +326,52 @@ def calibration_bins(evaluated: pd.DataFrame) -> pd.DataFrame:
         )
         .reset_index()
     )
+
+
+def accuracy_bootstrap_with_availability(
+    monthly_scores: pd.DataFrame,
+    benchmark: str = "historical",
+    block_length: int = 12,
+    repetitions: int = 2000,
+    seed: int = 2026,
+) -> dict[str, pd.DataFrame]:
+    """Keep nullable-outcome months explicit without compressing calendar gaps.
+
+    When any supplied forecast month has no score, do not run time-block
+    inference on a shorter, selectively compressed sequence. Return the normal
+    interval schema with no rows and an availability record explaining why.
+    Available, consecutive complete-label samples use the original bootstrap
+    unchanged. Pair-level partial label coverage is reported by the caller;
+    this wrapper only guards the calendar required by monthly block inference.
+    """
+    panel = monthly_scores.pivot(
+        index="target_month", columns="model", values="mse"
+    ).sort_index()
+    if benchmark not in panel:
+        raise ValueError("Bootstrap comparisons require a benchmark.")
+    missing = panel.isna().any(axis=1)
+    if (panel.isna().any(axis=1) != panel.isna().all(axis=1)).any():
+        raise ValueError("All models must share the same monthly label availability.")
+    columns = [
+        "model", "benchmark", "n_months", "mean_mse_difference", "ci_95_low",
+        "ci_95_high", "fraction_months_lower_mse", "block_length_months",
+        "bootstrap_repetitions",
+    ]
+    if missing.any():
+        intervals = pd.DataFrame(columns=columns)
+        status = "unavailable_missing_label_months"
+    else:
+        intervals = block_bootstrap_comparison(
+            monthly_scores, benchmark, block_length, repetitions, seed
+        )
+        status = "available"
+    availability = pd.DataFrame([{
+        "status": status,
+        "n_forecast_months": len(panel),
+        "n_scored_months": int((~missing).sum()),
+        "n_unscored_months": int(missing.sum()),
+        "unscored_months": ",".join(map(str, panel.index[missing])),
+        "block_length_months": block_length,
+        "calendar_months_dropped": 0,
+    }])
+    return {"loss_difference_intervals": intervals, "accuracy_inference_availability": availability}
