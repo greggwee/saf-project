@@ -5,8 +5,17 @@ import pytest
 from saf.factor import factor_correlation, projection
 from saf.folds import fold_masks, make_folds, standardize
 from saf.grid import nyse_sessions
-from saf.pairs import COLUMNS, EXP, FEATURES, TARGET, frc_features, load_window, pair_table, \
-    realized_features, sector_features
+from saf.pairs import (
+    COLUMNS,
+    EXP,
+    FEATURES,
+    TARGET,
+    frc_features,
+    load_window,
+    pair_table,
+    realized_features,
+    sector_features,
+)
 from saf.realized import daily_block
 from tests.test_realized import synthetic_month
 
@@ -53,10 +62,11 @@ def test_pair_table_schema_and_weights():
     N = 4
     mats = {k: np.full((N, N), 0.3) for k in FEATURES}
     mats[TARGET] = np.full((N, N), 0.5)
-    mats[TARGET][0, 1] = np.nan                                               # no target -> no row
+    mats[TARGET][0, 1] = np.nan                                               # no target -> nullable label
     df = pair_table("2024-07", np.array([10, 20, 30, 40]), mats, np.array([10, 10, 20, 0]),
                     np.array([1.0, 2.0, 3.0, 100.0]), np.array([500, 20, 500, 500]), np.full((N, N), 21))
-    assert list(df.columns) == COLUMNS and len(df) == 5
+    assert list(df.columns) == COLUMNS and len(df) == 6
+    assert df.loc[(df.permno_i == 10) & (df.permno_j == 20), TARGET].isna().all()
     assert (df["permno_i"] < df["permno_j"]).all()
     assert df["w_vw"].sum() == pytest.approx(1)
     mw = dict(zip([10, 20, 30, 40], np.minimum([1, 2, 3, 100], np.quantile([1, 2, 3, 100], 0.9))))
@@ -69,7 +79,7 @@ def test_pair_table_schema_and_weights():
 
 def test_features_have_unit_diagonal_and_bounds():
     bl = blocks(["2024-05", "2024-06", "2024-07"])
-    feats, covs, kept, n_month = features_of(bl, "2024-07")
+    feats, _covs, _kept, n_month = features_of(bl, "2024-07")
     for k, F in feats.items():
         assert np.nanmax(np.abs(F)) <= 1
         assert np.allclose(np.diag(F), 1), k
@@ -109,7 +119,7 @@ def test_folds_and_standardize():
     tr, va, te = fold_masks(df, r)
     assert not df.loc[tr, "month"].isin([pd.Timestamp("2013-12-01")]).any()
     assert va.sum() == 33 and te.sum() == 36
-    s_tr, s_va, s_te = standardize(df, r)
+    s_tr, _s_va, s_te = standardize(df, r)
     assert s_tr["RC_d"].mean() == pytest.approx(0, abs=1e-6) and s_tr["RC_d"].std() == pytest.approx(1)
     mu, sd = df.loc[tr, "RC_d"].mean(), df.loc[tr, "RC_d"].std()
     assert s_te["RC_d"].iloc[0] == pytest.approx((df.loc[te, "RC_d"].iloc[0] - mu) / sd)

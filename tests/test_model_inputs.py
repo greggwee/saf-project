@@ -8,8 +8,18 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from saf.model_inputs import (FEATURE_NAMES, MODEL_FEATURES, SPLIT_VARS, complete_rows, label_table,
-                              market_day, market_daily, pair_frame)
+from saf.model_inputs import (
+    FEATURE_NAMES,
+    MODEL_FEATURES,
+    SPLIT_VARS,
+    complete_rows,
+    label_table,
+    market_daily,
+    market_day,
+    origin_universe,
+    pair_frame,
+    write_origin_feature_completion,
+)
 from saf.pairs import COLUMNS, FEATURES, TARGET, pair_table
 from saf.realized import daily_block
 from tests.test_realized import synthetic_month
@@ -121,6 +131,9 @@ def test_build_model_inputs_script(tmp_path):
         p, _ = toy_pairs(m, permnos=tuple(int(x) for x in b.permnos[:4]))
         p.to_parquet(feats / f"pairs_{m}.parquet")
         toy_chars(tuple(int(x) for x in b.permnos[:4])).to_parquet(feats / f"chars_{m}.parquet")
+    for m in ("2019-11", "2019-12", "2020-01"):
+        origin_universe(m, b.permnos[:4], np.arange(1., 5.)).to_parquet(feats / f"origin_universe_{m}.parquet")
+    write_origin_feature_completion(feats, ["2019-12", "2020-01"], builder="synthetic_test_fixture")
     out = tmp_path / "model_inputs"
     subprocess.run([sys.executable, str(ROOT / "data/scripts/build_model_inputs.py"), "--features", str(feats),
                     "--out", str(out), "--start", "2019-12"], check=True, cwd=ROOT,
