@@ -379,6 +379,18 @@ conflict.
     which keeps 0.5 (stage 1's ρ). The ranges are unchanged, only the spacing is coarser; the
     joint grid drops from ~15,000 to ~3,400 settings and each sweep pass from 76 to 45 fits.
 
+52. **Checkpoint each window's search.** On the Modal accounts used for `leg2_v6`, containers
+    were preempted again and again (window 3 restarted five times in one night), and every
+    restart threw away hours of tree fits, since a window saved only at the end. The search is
+    deterministic given what it has evaluated, so `GridSearch` now appends each new evaluation
+    and each grown tree partition to a chunk file every 5 minutes (`search/checkpoint.py`),
+    committed to the volume. A restart replays the stages from the chunks and grows only the
+    trees it had not grown, losing at most the last few minutes. Fitted models are not saved
+    (the window pickles are about 2 GB because of them); a model needed again is refitted on
+    its saved partition. Chunks are append-only and written atomically, so an interruption
+    during a write leaves the earlier chunks intact. Non-preemptible containers would also
+    avoid restarts, but Modal charges more for them.
+
 ## Further work
 
 - The spec's regime further work: forecasted month mix, soft memberships, other or several
