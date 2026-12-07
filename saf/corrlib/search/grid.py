@@ -126,7 +126,8 @@ class GridSearch:
     """Fit every configuration on the window's train months, score on its validation months."""
 
     def __init__(self, panel: Panel, window: Window, space: SearchSpace | None = None,
-                 warm_starts: dict | None = None, verbose: bool = False):
+                 warm_starts: dict | None = None, verbose: bool = False, checkpoint=None):
+        """`checkpoint`: a `Checkpoint` (checkpoint.py) to resume from and save to, or None."""
         self.panel, self.window = panel, window
         self.space = space or SearchSpace()
         self.warm_starts = warm_starts or {}
@@ -156,6 +157,9 @@ class GridSearch:
         self.lw_loss = monthly_loss(self.lw_val, self.y_val)
         log.info("window %d: %s, validation R2 vs HAR %.4f", window.window, self.lw.label(),
                  1.0 - self.lw_loss.sum() / self.har_loss.sum())
+        self.checkpoint = checkpoint
+        if checkpoint is not None:
+            checkpoint.restore(self)
 
     # ---------------------------------------------------------------- caches
     def context(self, cfg: Config):
@@ -270,6 +274,8 @@ class GridSearch:
             ev.leaves = "/".join(str(r["leaves"]) for r in self.leg2(cfg).tree_report_)
         ev.seconds = time.perf_counter() - t0
         self.evaluated[cfg.key] = ev
+        if self.checkpoint is not None:
+            self.checkpoint.add(self, ev)
         if self.verbose:
             print(f"[w{self.window.window} {stage}] {cfg.label()}: {ev.r2:.4f} {ev.status}")
         return ev
@@ -313,6 +319,8 @@ class GridSearch:
             final = cfgs
         else:
             final = self._staged()
+        if self.checkpoint is not None:
+            self.checkpoint.flush(self)
         best_ev = max(self._selectable(), key=lambda e: e.r2)
         selected = self._select(best_ev)
         ablation = self.ablation(final, selected)

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
+from typing import Callable
 
 import numpy as np
 import pandas as pd
@@ -64,8 +65,11 @@ class RollingRunner:
 
     def __init__(self, panel: Panel, space: SearchSpace | None = None, windows: list[int] | None = None,
                  refit_on_train_plus_val: bool | None = None, warm_start: bool = True,
-                 subperiods=SUBPERIODS, verbose: bool = False):
+                 subperiods=SUBPERIODS, verbose: bool = False, checkpoints: Callable | None = None):
+        """`checkpoints`: window number -> `Checkpoint` (or None), to make each window's search
+        resumable after an interruption (checkpoint.py)."""
         self.panel, self.space = panel, space or SearchSpace()
+        self.checkpoints = checkpoints
         self.windows = [w for w in panel.usable_windows() if windows is None or w.window in windows]
         self.refit = panel.config.refit_on_train_plus_val if refit_on_train_plus_val is None \
             else refit_on_train_plus_val
@@ -77,7 +81,8 @@ class RollingRunner:
         warm = {}
         for w in self.windows:
             gs = GridSearch(self.panel, w, self.space, warm_starts=warm if self.warm_start else None,
-                            verbose=self.verbose)
+                            verbose=self.verbose,
+                            checkpoint=self.checkpoints(w.window) if self.checkpoints else None)
             res = gs.run()
             warm = gs.thetas_out
             self.results.append(self._forecast(gs, res))

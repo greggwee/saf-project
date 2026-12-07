@@ -108,9 +108,11 @@ def windows():
 
 @app.function(volumes={VOL: vol}, cpu=8, memory=65536, timeout=WINDOW_TIMEOUT, max_containers=MAX_CONTAINERS)
 def fit(window: int, space: str, run: str, hmm_inputs: str = "A"):
-    """Search + forecast one window; writes results/<run>/window_NNN.pkl."""
+    """Search + forecast one window; writes results/<run>/window_NNN.pkl. The search checkpoints to
+    results/<run>/checkpoints/window_NNN (committed to the volume), so a preempted container's
+    restart resumes where it stopped instead of starting over."""
     vol.reload()
-    _runner().fit_window(INPUTS, window, f"{RESULTS}/{run}", space, _sets(hmm_inputs))
+    _runner().fit_window(INPUTS, window, f"{RESULTS}/{run}", space, _sets(hmm_inputs), commit=vol.commit)
     vol.commit()
     return window
 

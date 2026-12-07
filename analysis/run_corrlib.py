@@ -13,6 +13,7 @@ On Modal (parallel windows): see analysis/modal_corrlib.py.
 """
 import argparse
 import logging
+import os
 import pickle
 import sys
 import time
@@ -27,7 +28,7 @@ import pandas as pd  # noqa: E402
 
 from saf.corrlib import from_corrforecast, validate_inputs, write_corrforecast_predictions  # noqa: E402
 from saf.corrlib.regime.inputs import expand_regimes  # noqa: E402
-from saf.corrlib.search import RollingRunner, SearchSpace, fast_space, leg2_space, params  # noqa: E402
+from saf.corrlib.search import Checkpoint, RollingRunner, SearchSpace, fast_space, leg2_space, params  # noqa: E402
 
 INPUTS = ROOT / "data" / "model_inputs"
 OUT = ROOT / "results" / "corrlib_15min"
@@ -73,15 +74,31 @@ def usable_windows(inputs):
     return [w.window for w in from_corrforecast(inputs, validate=False).usable_windows()]
 
 
-def fit_window(inputs, window, out, space="fast", hmm_inputs=("A",)):
-    """Search, select and forecast one window; pickle its ``WindowResult``. Returns the path."""
+def checkpoint_dir(out, k):
+    return Path(out) / "checkpoints" / f"window_{k:03d}"
+
+
+def fit_window(inputs, window, out, space="fast", hmm_inputs=("A",), commit=None, checkpoint_every=300.0):
+    """Search, select and forecast one window; pickle its ``WindowResult``. Returns the path.
+
+    The search checkpoints to ``<out>/checkpoints/window_NNN`` every ``checkpoint_every`` seconds
+    (``None``: no checkpoints) and resumes from there if an earlier attempt was interrupted;
+    ``commit`` (e.g. a Modal ``Volume.commit``) runs after each checkpoint write. The folder is
+    deleted once the window's result is saved."""
     t0 = time.time()
     panel = from_corrforecast(inputs, windows=[window])
-    runner = RollingRunner(panel, search_space(space, hmm_inputs), [window], warm_start=False).run()
+    ckpt = None if checkpoint_every is None else \
+        Checkpoint(checkpoint_dir(out, window), every_s=checkpoint_every, commit=commit)
+    runner = RollingRunner(panel, search_space(space, hmm_inputs), [window], warm_start=False,
+                           checkpoints=(lambda w: ckpt) if ckpt else None).run()
     path = window_path(out, window)
     path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "wb") as f:
+    tmp = path.with_suffix(".tmp")
+    with open(tmp, "wb") as f:
         pickle.dump({"space": space, "hmm_inputs": tuple(hmm_inputs), "result": runner.results[0]}, f)
+    os.replace(tmp, path)
+    if ckpt is not None:
+        ckpt.clear()
     log.info("window %d: %s in %.0f s -> %s", window, runner.results[0].selected.label(), time.time() - t0, path)
     return path
 
