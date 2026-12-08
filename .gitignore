@@ -38,6 +38,7 @@ data/utils/
 
 # Model outputs (analysis/run_corrlib.py, analysis/modal_corrlib.py)
 results/
+artifacts/
 
 # LaTeX build outputs (the .tex sources are the source of truth)
 paper/*.pdf
