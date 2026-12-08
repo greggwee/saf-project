@@ -104,7 +104,8 @@ def fit_window(inputs, window, out, space="fast", hmm_inputs=("A",), commit=None
 
 
 def evaluate(inputs, out, space="fast", hmm_inputs=("A",)):
-    """Out-of-sample evaluation, once, over every saved window. Writes CSVs and predictions."""
+    """Out-of-sample evaluation, once, over every saved window. Writes CSVs and predictions
+    (one column per model: corrlib, HAR, LW, the restricted families and the benchmarks)."""
     files = sorted(Path(out).glob("window_*.pkl"))
     if not files:
         raise SystemExit(f"no window_*.pkl in {out}")
@@ -122,7 +123,7 @@ def evaluate(inputs, out, space="fast", hmm_inputs=("A",)):
     (out / "notes.txt").write_text("\n".join(rep["notes"]) + f"\nn_test_months: {rep['n_test_months']}\n")
     preds = runner.predictions()
     wins = [w for w in panel.windows if w.window in {r.window for r in results}]
-    write_corrforecast_predictions(out / "predictions", preds[["corrlib"]], panel.y.reindex(preds.index), wins, caps=panel.caps)
+    write_corrforecast_predictions(out / "predictions", preds, panel.y.reindex(preds.index), wins, caps=panel.caps)
     log.info("evaluated %d windows, %d test months -> %s", len(results), rep["n_test_months"], out)
     return rep
 
