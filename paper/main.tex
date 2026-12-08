@@ -48,7 +48,9 @@ with one pooled lasso on 25 correlation features. We replicate it and relax thre
   regimes $K$ is tuned, and $K=1$ (no regimes) is always a candidate.
   \item \textbf{Local models.} BLT fit one linear relation for all pairs. Within each regime, a model
   tree partitions the \emph{feature space} and fits a penalised regression per leaf, shrunk toward
-  the other leaves; a tree ensemble is the second, non-parametric leg.
+  the other leaves. Its splits use the same penalised objective as the leaf fits, and its size is
+  chosen on held-out folds. (A tree ensemble, the second leg of our library, is not used in the
+  reported run.)
   \item \textbf{Valid matrices in training.} A forecast must be a correlation matrix. The local models
   can be trained subject to this positive semidefinite (PSD) constraint, not only repaired afterwards.
 \end{enumerate}
@@ -72,9 +74,11 @@ transition matrix, fitted by EM on training days. Month $t$ takes the most likel
 \emph{filtered} probabilities on its last day (no look-ahead). A state needs 12 training months,
 otherwise the window refits with $K-1$ states.
 
-\textbf{Leg 1} is LightGBM \citep{ke2017} or a random forest \citep{breiman2001} per regime.
-\textbf{Leg 2} is a CART-style model tree \citep{breiman1984} that splits the features by the drop in
-the leaves' regression loss; leaf $l$ predicts $f^{(l)}(x)=\tanh(\theta^{(l)\top}x)$ and the leaves
+\textbf{Leg 1}, LightGBM \citep{ke2017} or a random forest \citep{breiman2001} per regime, is part
+of the library but switched off in the reported run. \textbf{Leg 2} is a CART-style model tree
+\citep{breiman1984}. It grows best-first, splitting where the penalised objective below (elastic net off) drops most,
+up to 100 leaves of at least 500 pairs; the number of leaves is then chosen on the nested path of
+subtrees by inner-fold loss; leaf $l$ predicts $f^{(l)}(x)=\tanh(\theta^{(l)\top}x)$ and the leaves
 of a regime are fitted jointly:
 \[
 \min_{\theta}\ \frac1\tau\sum_{t=1}^{\tau}\lVert f(X_t;\theta)-Y_t\rVert_F^2
@@ -90,19 +94,20 @@ is added to the objective, with $\Pi_+$ the projection on the PSD cone and multi
 $\Lambda_t\leftarrow\Pi_+(\Lambda_t-\mu(\hat Y_t-\varepsilon I))$; with the identity link the problem
 is convex. Forecasts are still projected to the nearest correlation matrix \citep{higham2002}.
 
-\textbf{Tuning.} Each window searches $K$, then Leg 1, then the tree size, penalties, link and PSD
-constraint of Leg 2, with every component switchable off; a BLT-style pooled lasso is always a
-candidate. We score by
+\textbf{Tuning.} Each window runs a staged coordinate search with the $\tanh$ link and the PSD
+constraint fixed: (1) regimes, $K=1$ or $2$, with one leaf; (2) raw or denoised features; (3) the
+tree, grown once per growth penalty $\lambda^{\mathrm{var}}\in\{0,0.01,0.1\}$, or no tree; (4) two
+sweeps of $\lambda^{\mathrm{var}}$, then $\lambda$, then $\rho$ over 15-value grids
+($\lambda^{\mathrm{var}}$ from 0.01 to 100, $\lambda$ from $10^{-5}$ to $0.1$, $\rho$ from 0 to 1;
+each penalty can also be switched off), the others held at their current best; (5) per-leaf penalties on or off. A one-at-a-time ablation
+then switches each component off. We score by
 $R^2_{\mathrm{rel}}=1-\sum_t\lVert\hat Y_t-Y_t\rVert_F^2/\sum_t\lVert\hat Y^{\mathrm{HAR}}_t-Y_t\rVert_F^2$
 on validation (HAR = pooled OLS on $\mathrm{RC}^d,\mathrm{RC}^w,\mathrm{RC}^m$) and keep the simplest
-configuration within one HAC standard error of the best. A pilot run showed that elastic-net
-strengths of 0.1 and above set every slope to zero, so the ranges were narrowed; the reported run
-draws hyperparameters at random within them.
+configuration within one HAC standard error of the best. A BLT-style pooled lasso is fitted on every
+window and reported, but it is not a candidate: it uses the identity link without the PSD constraint.
 
 \section{Results}
-The reported run uses Leg~2 only (no Leg~1): each window chooses $K\in\{1,2\}$, the tree, the
-cross-leaf shrinkage, the elastic net and the feature set by a staged coordinate search on
-validation, with the penalties on 15-value grids and trees grown to at most 100 leaves. Besides HAR we
+The reported run is the Leg~2 search of the Tuning paragraph, over \res{nwin} rolling windows. Besides HAR we
 report a second, non-regression benchmark, Ledoit--Wolf-style shrinkage \citep{lw2004}: the
 trailing $k$-day sample correlation pulled toward its cross-sectional mean with weight $\delta$,
 $(k,\delta)$ tuned on validation. We test against HAR with Diebold--Mariano \citep{dm1995} on the
