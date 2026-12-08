@@ -100,7 +100,13 @@ strengths of 0.1 and above set every slope to zero, so the ranges were narrowed;
 draws hyperparameters at random within them.
 
 \section{Results}
-We test against HAR with Diebold--Mariano \citep{dm1995} on the monthly loss difference
+The reported run uses Leg~2 only (no Leg~1): each window chooses $K\in\{1,2\}$, the tree, the
+cross-leaf shrinkage, the elastic net and the feature set by a staged coordinate search on
+validation, with the penalties on 15-value grids and trees grown to at most 100 leaves. Besides HAR we
+report a second, non-regression benchmark, Ledoit--Wolf-style shrinkage \citep{lw2004}: the
+trailing $k$-day sample correlation pulled toward its cross-sectional mean with weight $\delta$,
+$(k,\delta)$ tuned on validation. We test against HAR with Diebold--Mariano \citep{dm1995} on the
+monthly loss difference
 $\lVert\hat Y_t-Y_t\rVert_F^2-\lVert\hat Y^{\mathrm{HAR}}_t-Y_t\rVert_F^2$, with a Newey--West
 standard error \citep{nw1987}; one number per month absorbs the dependence across pairs.
 
@@ -114,7 +120,7 @@ standard error \citep{nw1987}; one number per month absorbs the dependence acros
   \end{minipage}\hfill
   \begin{minipage}[t]{0.42\linewidth}\centering
     % analysis/make_tables.py -> tables/ablation_compact.tex
-    \caption{What each component adds, pooled over the 23 windows.}
+    \caption{What each component adds, pooled over the \res{nwin} windows.}
     \label{tab:ablation}
     \gentable{ablation_compact}
   \end{minipage}
@@ -129,27 +135,48 @@ standard error \citep{nw1987}; one number per month absorbs the dependence acros
   \label{fig:cum}
 \end{figure}
 
-\textbf{All learned models beat HAR, but not the lasso.} The model selected per window gains
+\textbf{All learned models beat HAR, but none beats the lasso.} The model selected per window gains
 \res{r2ew:corrlib}\% equal-weighted (\res{dmp:corrlib}) and \res{r2vw:corrlib}\% value-weighted
-(Table~\ref{tab:oos}). Our replication of BLT's lasso does as well or slightly better
-(\res{r2ew:blt_lasso}\%), as do Leg~2 without regimes (\res{r2ew:leg2_no_regime}\%) and the tree
-ensemble (\res{r2ew:leg1_no_regime}\%); the curves move together for most of the sample
-(Figure~\ref{fig:cum}). Choosing among many candidates on 12 validation months adds noise that one
-well-regularised pooled model avoids.
+(Table~\ref{tab:oos}). Our replication of BLT's lasso does better (\res{r2ew:blt_lasso}\% EW,
+\res{r2vw:blt_lasso}\% VW), and so does a fixed Leg~2 without regimes (\res{r2ew:leg2_no_regime}\%
+EW, \res{r2vw:leg2_no_regime}\% VW), which matches the lasso; the curves move together for most of
+the sample (Figure~\ref{fig:cum}). Choosing among many candidates on 12 validation months adds noise
+that one well-regularised pooled model avoids.
 
-\textbf{Regimes help only in crises.} Three or four states always leave a state with too few months,
-and validation keeps no regimes in \res{share:K1}\% of windows. Regime models beat the lasso in
-2016--2020, which contains COVID (HMM + Leg~2: \res{r2ew:hmm_leg2:2016-2020}\% vs
-\res{r2ew:blt_lasso:2016-2020}\%), but lose elsewhere and overall (\res{r2ew:hmm_leg2}\%), most
-visibly in 2025: the daily state switches often, so a month's label rests on its last days.
+\textbf{Shrinking the sample correlation is not enough.} The LW benchmark loses to HAR overall
+(\res{r2ew:LW}\% EW, \res{r2vw:LW}\% VW, \res{dmp:LW}). It wins in 2012--2015
+(\res{r2ew:LW:2012-2015}\%) but falls behind as correlations move faster
+(\res{r2ew:LW:2016-2020}\% in 2016--2020, \res{r2ew:LW:2021-2026}\% in 2021--2026), plausibly
+because one rolling window cannot weigh recent and long-run comovement the way HAR's three
+horizons do.
 
-\textbf{Components.} The tree ensemble is the component kept most often (\res{kept:leg1}\% of
-windows), then the elastic net (\res{kept:enet}\%); both add accuracy (Table~\ref{tab:ablation}). The
-feature-space tree and the PSD constraint are kept in \res{kept:tree}\% and \res{kept:psd}\% of
-windows: since forecasts are projected anyway, constraining the training months mostly costs
-accuracy. The Clark--West test \citep{cw2007} still rejects for the tree and cross-leaf shrinkage on the
-test months although their average validation gain is negative: it credits nested models for the
-noise of estimating extra parameters, so the structure is real but too small to pay off.
+\textbf{Regimes help only in crises.} Validation keeps no regimes in \res{share:K1}\% of windows.
+Regime models beat the lasso in 2016--2020, which contains COVID (HMM + Leg~2:
+\res{r2ew:hmm_leg2:2016-2020}\% vs \res{r2ew:blt_lasso:2016-2020}\%), but lose in 2012--2015
+(\res{r2ew:hmm_leg2:2012-2015}\%), in 2021--2026 (\res{r2ew:hmm_leg2:2021-2026}\%) and overall
+(\res{r2ew:hmm_leg2}\%): the daily state switches often, so a month's label rests on its last days.
+
+\textbf{Denoising does not pay.} Features rebuilt from factor-denoised daily covariances
+\citep{bmn2019} are never selected (\res{kept:denoised}\% of windows) and lower accuracy: Leg~2 on
+them gains \res{r2ew:leg2_denoised}\% against \res{r2ew:leg2_no_regime}\% on the raw features. A
+likely reason is that the monthly features already average a month of daily covariances, so the
+noise the factor structure removes matters little for a monthly target.
+
+\textbf{Components.} The elastic net is kept most often (\res{kept:enet}\% of windows) and is the
+only component that adds validation accuracy on average (Table~\ref{tab:ablation}). The
+feature-space tree and cross-leaf shrinkage are kept in \res{kept:tree}\% and \res{kept:var}\% of
+windows. Penalized growth reaches the 100-leaf ceiling, but the inner-fold path keeps only a few
+leaves (Table~\ref{tab:trees}). The Clark--West test \citep{cw2007} still rejects for the tree and
+cross-leaf shrinkage although their average validation gain is negative: it credits nested models
+for the noise of estimating extra parameters, so the structure is real but too small to pay off.
+
+\begin{table}[h]
+  \footnotesize\centering
+  % analysis/make_tables.py -> tables/trees.tex
+  \caption{Penalized trees: leaves grown and kept, over every window and HMM state.}
+  \label{tab:trees}
+  \begin{minipage}{0.8\linewidth}\centering\gentable{trees}\end{minipage}
+\end{table}
 
 \textbf{Next steps.} Forecast next month's regime mix instead of the month-end state, and measure
 economic value: size an alpha strategy to a volatility target with
@@ -165,7 +192,9 @@ $\hat\Sigma_{t+1}=D_{t+1}\hat Y_{t+1}D_{t+1}$ and compare realized risk and Shar
 \bibitem[Corsi(2009)]{corsi2009} F.~Corsi. A simple approximate long-memory model of realized volatility. \emph{J.\ Fin.\ Econometrics}, 7(2):174--196, 2009.
 \bibitem[Diebold and Mariano(1995)]{dm1995} F.~X.~Diebold, R.~S.~Mariano. Comparing predictive accuracy. \emph{JBES}, 13(3):253--263, 1995.
 \bibitem[Higham(2002)]{higham2002} N.~J.~Higham. Computing the nearest correlation matrix---a problem from finance. \emph{IMA J.\ Numer.\ Anal.}, 22(3):329--343, 2002.
+\bibitem[Bollerslev et~al.(2019)]{bmn2019} T.~Bollerslev, N.~Meddahi, S.~Nyawa. High-dimensional multivariate realized volatility estimation. \emph{J.\ Econometrics}, 212(1):116--136, 2019.
 \bibitem[Ke et~al.(2017)]{ke2017} G.~Ke et~al. LightGBM: a highly efficient gradient boosting decision tree. \emph{NeurIPS}, 2017.
+\bibitem[Ledoit and Wolf(2004)]{lw2004} O.~Ledoit, M.~Wolf. Honey, I shrunk the sample covariance matrix. \emph{J.\ Portfolio Management}, 30(4):110--119, 2004.
 \bibitem[Newey and West(1987)]{nw1987} W.~K.~Newey, K.~D.~West. A simple, positive semi-definite, heteroskedasticity and autocorrelation consistent covariance matrix. \emph{Econometrica}, 55(3):703--708, 1987.
 \bibitem[Zou and Hastie(2005)]{zou2005} H.~Zou, T.~Hastie. Regularization and variable selection via the elastic net. \emph{JRSS-B}, 67(2):301--320, 2005.
 \end{thebibliography}
