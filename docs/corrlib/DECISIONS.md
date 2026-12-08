@@ -391,6 +391,15 @@ conflict.
     during a write leaves the earlier chunks intact. Non-preemptible containers would also
     avoid restarts, but Modal charges more for them.
 
+53. **Why Leg 1 stays off (corrects 42).** Item 42 said Leg 1 "won few windows" on v3.1; it did
+    not: v3.1's selected model used Leg 1 in 16 of 23 windows. What it did not do is pay out of
+    sample: without regimes it gained 7.68% EW against HAR, below Leg 2 (7.93%) and the BLT lasso
+    (8.23%) on the same months. Validation picked it often and the test months did not reward it,
+    it doubles each window's search time, and its forecasts cannot be read leaf by leaf, so the
+    `leg2` space keeps it off. `make_tables.py --leg1-results <v3.1 run>` (Makefile
+    `LEG1_RESULTS`) writes this evidence into the OOS tables' notes and `numbers.tex`
+    (`leg1:*`), computed from that run's CSVs (`saf.report.leg1_comparison`).
+
 ## Further work
 
 - The spec's regime further work: forecasted month mix, soft memberships, other or several

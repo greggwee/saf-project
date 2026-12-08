@@ -54,3 +54,40 @@ def test_make_tables_script(tmp_path):
     # every table defines its rows and columns for the reader
     assert r"\textbf{Rows.}" in tex and r"\textbf{Columns.}" in tex and "Selected per window" in tex
     assert r"\textbf{Columns.}" in (out / "selection.tex").read_text()
+
+
+def two_leg_oos():
+    return pd.DataFrame({"model": ["corrlib", "blt_lasso", "leg2_no_regime", "leg1_no_regime"],
+                         "period": ["full"] * 4, "R2_EW": [0.078, 0.0823, 0.0793, 0.0768]})
+
+
+def test_leg1_comparison_and_notes():
+    from saf.report import leg1_comparison, leg1_note, number_macros, oos_short_notes
+    sel = pd.DataFrame({"leg1": [True, "True", False, "false"]})
+    cmp = leg1_comparison(two_leg_oos(), sel)
+    assert (cmp["n_sel"], cmp["n_win"]) == (2, 4)
+    assert round(cmp["r2_leg1"], 2) == 7.68 and round(cmp["r2_lasso"], 2) == 8.23
+    assert leg1_comparison(toy_oos()) is None                     # a run without Leg 1 is no evidence
+    assert leg1_comparison(two_leg_oos())["n_sel"] is None        # no selection: no window count
+    note = leg1_note(cmp)
+    assert "selected it in 2 of 4 windows" in note and r"7.68\%" in note and r"8.23\%" in note
+    assert leg1_note().endswith("leaf by leaf.")
+    # a Leg 2-only run explains the missing leg; a two-leg run defines Leg 1 instead
+    l2 = oos_short_notes(["corrlib", "leg2_no_regime", "hmm_leg2"], cmp)
+    assert len(l2) == 3 and r"\emph{Leg 1}" not in l2[0] and "Leg 1 left out" in l2[2]
+    both = oos_short_notes(["corrlib", "leg1_no_regime"], cmp)
+    assert len(both) == 2 and r"\emph{Leg 1}" in both[0]
+    nums = number_macros(toy_oos(), leg1=cmp)
+    assert r"saf:leg1:r2ew:leg1\endcsname{7.68}" in nums and r"saf:leg1:sel\endcsname{2}" in nums
+
+
+def test_make_tables_leg1_results(tmp_path):
+    res, l1, out = tmp_path / "results", tmp_path / "two_legs", tmp_path / "tables"
+    res.mkdir(), l1.mkdir()
+    toy_oos().to_csv(res / "oos.csv", index=False)
+    two_leg_oos().to_csv(l1 / "oos.csv", index=False)
+    pd.DataFrame({"leg1": [True, False, True]}).to_csv(l1 / "selection.csv", index=False)
+    subprocess.run([sys.executable, str(ROOT / "analysis/make_tables.py"), "--results", str(res), "--out", str(out),
+                    "--leg1-results", str(l1)], check=True)
+    for name in ("oos.tex", "oos_compact.tex"):
+        assert "selected it in 2 of 3 windows" in (out / name).read_text()

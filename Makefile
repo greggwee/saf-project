@@ -3,6 +3,8 @@ PY ?= python
 SPACE ?= fast
 HMM_INPUTS ?= A
 RESULTS ?= results/corrlib_15min
+# An earlier run with Leg 1, cited in the tables' notes when $(RESULTS) has none.
+LEG1_RESULTS ?=
 
 .PHONY: help install test features model-inputs model denoised hmm-diagnostics modal-inputs modal-fit modal-status \
         modal-evaluate modal-get tables figures paper slides all clean
@@ -47,7 +49,7 @@ modal-evaluate:  ## evaluation on Modal, then copy the results here
 	modal volume get --force saf-model /results/corrlib_15min results/
 
 tables:  ## paper/tables/*.tex from $(RESULTS)/
-	$(PY) analysis/make_tables.py --results $(RESULTS)
+	$(PY) analysis/make_tables.py --results $(RESULTS) $(if $(LEG1_RESULTS),--leg1-results $(LEG1_RESULTS))
 
 figures:  ## paper/figures/*.pdf from $(RESULTS)/
 	$(PY) analysis/make_figures.py --results $(RESULTS)

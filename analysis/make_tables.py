@@ -6,6 +6,10 @@ define every column and row (saf.report), so it reads on its own; the paper adds
 
     python analysis/make_tables.py
     python analysis/make_tables.py --results results/corrlib_15min --out paper/tables
+    python analysis/make_tables.py --results results/leg2_v6 --leg1-results results/corrlib_15min_v31
+
+--leg1-results: an earlier run that searched both legs. When the main run has no Leg 1 (the `leg2`
+space), the OOS tables' notes say why Leg 1 was left out with that run's numbers (saf.report.leg1_note).
 """
 import argparse
 import sys
@@ -17,8 +21,8 @@ if str(ROOT) not in sys.path:
 
 import pandas as pd  # noqa: E402
 
-from saf.report import (ABLATION_NOTES, ABLATION_SHORT_LABELS, ABLATION_SHORT_NOTES, HYPERPARAMETER_NOTES, OOS_NOTES, OOS_SHORT_NOTES, SELECTION_NOTES,  # noqa: E402
-                        fmt_p, number_macros,
+from saf.report import (ABLATION_NOTES, ABLATION_SHORT_LABELS, ABLATION_SHORT_NOTES, HYPERPARAMETER_NOTES, OOS_NOTES, SELECTION_NOTES,  # noqa: E402
+                        fmt_p, leg1_comparison, leg1_note, number_macros, oos_short_notes,
                         SUBPERIOD_NOTES, LW_NOTES, TREE_NOTES, ablation_table, hyperparameter_table, latex_table,
                         lw_table, model_notes, oos_table, selection_table, subperiod_table, tree_table)
 
@@ -34,26 +38,35 @@ def main():
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     a.add_argument("--results", default=str(ROOT / "results" / "corrlib_15min"))
     a.add_argument("--out", default=str(ROOT / "paper" / "tables"))
+    a.add_argument("--leg1-results", help="earlier run with Leg 1 (oos.csv, selection.csv), cited in the notes")
     args = a.parse_args()
     res, out = Path(args.results), Path(args.out)
     if not (res / "oos.csv").exists():
         sys.exit(f"no {res / 'oos.csv'}: run `make model` (or the Modal stages) first")
     out.mkdir(parents=True, exist_ok=True)
     oos = pd.read_csv(res / "oos.csv")
+    leg1 = None
+    if args.leg1_results:
+        l1 = Path(args.leg1_results)
+        if not (l1 / "oos.csv").exists():
+            sys.exit(f"no {l1 / 'oos.csv'} (--leg1-results)")
+        leg1 = leg1_comparison(pd.read_csv(l1 / "oos.csv"),
+                               pd.read_csv(l1 / "selection.csv") if (l1 / "selection.csv").exists() else None)
     full = oos_table(oos)
+    no_leg1 = [] if {"leg1_no_regime", "hmm_leg1"} & set(full["model"]) else [leg1_note(leg1)]
     write(out / "oos.tex", full,
           [("label", "Model", None), ("R2_EW_pct", f"{R2} EW (\\%)", "{:.2f}"),
            ("R2_VW_pct", f"{R2} VW (\\%)", "{:.2f}"), ("R2_EW_LW_pct", "EW vs LW (\\%)", "{:.2f}"),
            ("R2_VW_LW_pct", "VW vs LW (\\%)", "{:.2f}"), ("DM_stat", "DM", "{:.2f}"), ("DM_p", "$p$ (HAC)", fmt_p),
            ("BLT_DM_EW", "DM (BLT)", "{:.2f}"), ("BLT_DM_EW_p", "$p$ (BLT)", fmt_p), ("T", "$T$", "{:.0f}")],
-          [model_notes(full["model"])] + OOS_NOTES)
+          [model_notes(full["model"])] + OOS_NOTES + no_leg1)
     short = full[~full["model"].isin(["sector_block"])].copy()      # the short paper's table
     short["label"] = short["label"].replace({"Selected per window": "Selected", "BLT lasso (replication)": "BLT lasso",
                                              "Leg 2 only, no regime": "Leg 2", "Leg 1 only, no regime": "Leg 1"})
     write(out / "oos_compact.tex", short,
           [("label", "Model", None), ("R2_EW_pct", "EW", "{:.2f}"),
            ("R2_VW_pct", "VW", "{:.2f}"), ("DM_stat", "DM", "{:.2f}"), ("DM_p", "$p$", fmt_p)],
-          OOS_SHORT_NOTES)
+          oos_short_notes(short["model"], leg1))
     sub = subperiod_table(oos)
     write(out / "oos_subperiods.tex", sub,
           [("label", "Model", None), ("period", "Period", None), ("R2_EW_pct", f"{R2} EW (\\%)", "{:.2f}"),
@@ -100,7 +113,7 @@ def main():
               LW_NOTES)
     csv = {n: pd.read_csv(res / f"{n}.csv") if (res / f"{n}.csv").exists() else None
            for n in ("selection", "ablation")}
-    (out / "numbers.tex").write_text(number_macros(oos, csv["selection"], csv["ablation"]))
+    (out / "numbers.tex").write_text(number_macros(oos, csv["selection"], csv["ablation"], leg1=leg1))
     print(f"tables written to {out}")
 
 

@@ -153,16 +153,58 @@ OOS_NOTES = [
 ]
 
 
-OOS_SHORT_NOTES = [
-    r"\textbf{Rows.} \emph{Selected}: the model chosen on each window's validation year. \emph{BLT lasso}: one"
-    r" pooled lasso on the 25 features (our replication of BLT). \emph{Leg 2} / \emph{Leg 1}: best local linear"
-    r" model tree / best tree ensemble, without regimes. \emph{HMM +}: the same legs fitted separately in each"
-    r" regime. \emph{Persistence}: this month's correlation.",
+OOS_SHORT_COLUMNS = (
     r"\textbf{Columns.} \emph{EW}, \emph{VW}: $R^2_{\mathrm{rel}}$, the share of HAR's squared Frobenius error"
     r" removed, in \% ($>0$: better than HAR), with every pair equal (EW) or pairs weighted by market caps (VW). \emph{DM}:"
     r" Diebold--Mariano statistic on the monthly loss difference to HAR (negative: lower loss), with its"
-    r" one-sided HAC $p$-value. All forecasts are projected to valid correlation matrices.",
-]
+    r" one-sided HAC $p$-value. All forecasts are projected to valid correlation matrices.")
+
+
+def leg1_comparison(oos, sel=None):
+    """Why Leg 1 (the tree ensemble) is left out, measured on an earlier run that searched both legs.
+
+    oos, sel: that run's ``oos.csv`` and (optional) ``selection.csv``. Returns None if the run has no
+    Leg 1 row, else a dict: EW R²_rel in % (full sample, against HAR) of Leg 1 and Leg 2 without
+    regimes and of the BLT lasso (``r2_leg1``, ``r2_leg2``, ``r2_lasso``), and the windows whose
+    selected model used Leg 1 (``n_sel`` of ``n_win``; None without a selection with a leg1 column)."""
+    full = oos[oos["period"] == "full"].set_index("model")
+    if "leg1_no_regime" not in full.index:
+        return None
+    pct = lambda m: 100 * float(full.loc[m, "R2_EW"]) if m in full.index else float("nan")  # noqa: E731
+    out = {"r2_leg1": pct("leg1_no_regime"), "r2_leg2": pct("leg2_no_regime"), "r2_lasso": pct("blt_lasso"),
+           "n_sel": None, "n_win": None}
+    if sel is not None and "leg1" in sel:
+        out["n_sel"] = int(sel["leg1"].astype(str).str.lower().eq("true").sum())
+        out["n_win"] = len(sel)
+    return out
+
+
+def leg1_note(cmp=None):
+    """Note paragraph on why Leg 1 is not in the run; `cmp` from `leg1_comparison` adds the evidence."""
+    why = (r"\textbf{Leg 1 left out.} The tree ensemble (gradient boosting or random forest) is not searched"
+           r" in this run: it doubles each window's search time and its forecasts cannot be read leaf by leaf")
+    if cmp is None:
+        return why + "."
+    picked = (rf"validation selected it in {cmp['n_sel']} of {cmp['n_win']} windows, but "
+              if cmp["n_sel"] is not None else "")
+    return (why + rf", and it did not pay out of sample. In our earlier run that searched both legs, {picked}"
+            rf"without regimes it gained {cmp['r2_leg1']:.2f}\% EW against HAR, below Leg 2"
+            rf" ({cmp['r2_leg2']:.2f}\%) and the BLT lasso ({cmp['r2_lasso']:.2f}\%).")
+
+
+def oos_short_notes(models, leg1=None):
+    """Notes of the compact OOS table: rows present in `models`, columns, and, when the run has no
+    Leg 1 rows, why Leg 1 was left out (`leg1`: `leg1_comparison` of an earlier run, or None)."""
+    has_leg1 = bool({"leg1_no_regime", "hmm_leg1"} & set(models))
+    legs = (r"\emph{Leg 2} / \emph{Leg 1}: best local linear model tree / best tree ensemble, without regimes."
+            r" \emph{HMM +}: the same legs fitted separately in each regime." if has_leg1 else
+            r"\emph{Leg 2}: best local linear model tree, without regimes. \emph{HMM + Leg 2}: the same tree"
+            r" fitted separately in each regime.")
+    rows = (r"\textbf{Rows.} \emph{Selected}: the model chosen on each window's validation year. \emph{BLT lasso}:"
+            r" one pooled lasso on the 25 features (our replication of BLT). " + legs +
+            r" \emph{Persistence}: this month's correlation.")
+    return [rows, OOS_SHORT_COLUMNS] + ([] if has_leg1 else [leg1_note(leg1)])
+
 
 
 ABLATION_SHORT_LABELS = {"hmm": "HMM regimes", "tree": "Feature-space tree", "var": "Cross-leaf shrinkage",
@@ -330,11 +372,13 @@ HYPERPARAMETER_NOTES = [
 ]
 
 
-def number_macros(oos, sel=None, ab=None, hp=None):
+def number_macros(oos, sel=None, ab=None, hp=None, leg1=None):
     """LaTeX definitions of the numbers quoted in the text, read in the paper as ``\\res{key}``:
     ``r2ew:<model>``, ``r2vw:<model>`` (R²_rel in %), ``r2ew:<model>:<period>`` (sub-periods), ``dmp:<model>`` (one-sided DM p, typeset as "$p=…$") for every
     model of ``oos.csv``; ``T`` (test months); ``nwin`` (windows); ``share:K<k>`` (% of windows
-    selecting k regimes); ``kept:<component>`` (% of windows keeping it, from the ablation table)."""
+    selecting k regimes); ``kept:<component>`` (% of windows keeping it, from the ablation table);
+    with ``leg1`` (`leg1_comparison` of an earlier two-leg run): ``leg1:r2ew:leg1``, ``leg1:r2ew:leg2``,
+    ``leg1:r2ew:lasso`` and ``leg1:sel``, ``leg1:nwin``."""
     out = {}
     full = oos[oos["period"] == "full"]
     for _, r in full.iterrows():
@@ -356,6 +400,11 @@ def number_macros(oos, sel=None, ab=None, hp=None):
         kept = [c for c in pooled.columns if c.startswith("kept")]
         for _, r in pooled.iterrows():
             out[f"kept:{r['component']}"] = f"{100 * r[kept[0]]:.0f}"
+    if leg1 is not None:
+        for k in ("leg1", "leg2", "lasso"):
+            out[f"leg1:r2ew:{k}"] = f"{leg1['r2_' + k]:.2f}"
+        if leg1["n_sel"] is not None:
+            out["leg1:sel"], out["leg1:nwin"] = f"{leg1['n_sel']}", f"{leg1['n_win']}"
     lines = [r"% Generated by analysis/make_tables.py; do not edit by hand. Read with \res{key}."]
     lines += [rf"\expandafter\def\csname saf:{k}\endcsname{{{v}}}" for k, v in sorted(out.items())]
     return "\n".join(lines) + "\n"
