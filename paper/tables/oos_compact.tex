@@ -15,6 +15,7 @@ Persistence & -26.04 & -25.53 & 6.00 & 1.000 \\
 \end{tabular}
 \par\smallskip
 \begin{minipage}{\linewidth}\footnotesize
-\textbf{Rows.} \emph{Selected}: the model chosen on each window's validation year. \emph{BLT lasso}: one pooled lasso on the 25 features (our replication of BLT). \emph{Leg 2} / \emph{Leg 1}: best local linear model tree / best tree ensemble, without regimes. \emph{HMM +}: the same legs fitted separately in each regime. \emph{Persistence}: this month's correlation.\par
+\textbf{Rows.} \emph{Selected}: the model chosen on each window's validation year. \emph{BLT lasso}: one pooled lasso on the 25 features (our replication of BLT). \emph{Leg 2}: best local linear model tree, without regimes. \emph{HMM + Leg 2}: the same tree fitted separately in each regime. \emph{Persistence}: this month's correlation.\par
 \textbf{Columns.} \emph{EW}, \emph{VW}: $R^2_{\mathrm{rel}}$, the share of HAR's squared Frobenius error removed, in \% ($>0$: better than HAR), with every pair equal (EW) or pairs weighted by market caps (VW). \emph{DM}: Diebold--Mariano statistic on the monthly loss difference to HAR (negative: lower loss), with its one-sided HAC $p$-value. All forecasts are projected to valid correlation matrices.\par
+\textbf{Leg 1 left out.} The tree ensemble (gradient boosting or random forest) is not searched in this run: it doubles each window's search time and its forecasts cannot be read leaf by leaf, and it did not pay out of sample. In our earlier run that searched both legs, validation selected it in 16 of 23 windows, but without regimes it gained 7.68\% EW against HAR, below Leg 2 (7.93\%) and the BLT lasso (8.23\%).\par
 \end{minipage}
