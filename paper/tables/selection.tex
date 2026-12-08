@@ -3,29 +3,29 @@
 \toprule
 Window & Test months & $K$ & Selected model & Val.\ $R^2_{\mathrm{rel}}$ (\%) & Best val.\ (\%) \\
 \midrule
-0 & 2015-01..2015-06 & 1 & no regimes; RF (min leaf 270, max feat. 0.61) & 19.23 & 21.15 \\
-1 & 2015-07..2015-12 & 1 & no regimes; RF (min leaf 610, max feat. 0.2) & 13.86 & 14.04 \\
-2 & 2016-01..2016-06 & 1 & no regimes; local linear (1 leaf, lasso 0.01, identity) & 3.47 & 3.47 \\
-3 & 2016-07..2016-12 & 1 & no regimes; local linear (4 leaves, enet rho 0.38 1.4e-05, identity, PSD) & 2.76 & 3.57 \\
-4 & 2017-01..2017-06 & 1 & no regimes; local linear (1 leaf, no net, identity) & 10.43 & 11.11 \\
-5 & 2017-07..2017-12 & 1 & no regimes; GBT (lr 0.18, 12 leaves, min child 2000) & 18.49 & 18.49 \\
-6 & 2018-01..2018-06 & 1 & no regimes; local linear (1 leaf, enet rho 0.61 0.0011, tanh) & 26.53 & 26.53 \\
-7 & 2018-07..2018-12 & 1 & no regimes; GBT (lr 0.049, 76 leaves, min child 16000) & 4.41 & 9.17 \\
-8 & 2019-01..2019-06 & 1 & no regimes; GBT (lr 0.2, 68 leaves, min child 880) & 4.47 & 4.59 \\
-9 & 2019-07..2019-12 & 1 & no regimes; GBT (lr 0.027, 30 leaves, min child 640) & 13.03 & 14.16 \\
-10 & 2020-01..2020-06 & 2 & HMM K=2; RF (min leaf 720, max feat. 0.68); local linear (1 leaf, no net, identity, PSD) & 21.28 & 21.28 \\
-11 & 2020-07..2020-12 & 1 & no regimes; GBT (lr 0.16, 14 leaves, min child 1200) & 7.11 & 12.88 \\
-12 & 2021-01..2021-06 & 1 & no regimes; local linear (2 leaves, shrink 0.24, enet rho 0.63 0.0024, identity) & 11.28 & 11.28 \\
-13 & 2021-07..2021-12 & 1 & no regimes; GBT (lr 0.068, 27 leaves, min child 4300) & 11.37 & 16.78 \\
-14 & 2022-01..2022-06 & 1 & no regimes; RF (min leaf 490, max feat. 0.38); local linear (1 leaf, enet rho 0.26 7.3e-05, identity) & 17.14 & 17.14 \\
-15 & 2022-07..2022-12 & 1 & no regimes; GBT (lr 0.1, 8 leaves, min child 960) & 8.41 & 8.61 \\
-16 & 2023-01..2023-06 & 1 & no regimes; local linear (1 leaf, enet rho 0.94 0.0048, identity) & 3.86 & 3.86 \\
-17 & 2023-07..2023-12 & 1 & no regimes; local linear (1 leaf, no net, identity) & 12.83 & 14.07 \\
-18 & 2024-01..2024-06 & 1 & no regimes; GBT (lr 0.095, 12 leaves, min child 260) & 21.38 & 21.38 \\
-19 & 2024-07..2024-12 & 2 & HMM K=2; RF (min leaf 59, max feat. 0.21) & 23.02 & 23.43 \\
-20 & 2025-01..2025-06 & 1 & no regimes; RF (min leaf 2900, max feat. 0.42) & 17.06 & 19.60 \\
-21 & 2025-07..2025-12 & 1 & no regimes; GBT (lr 0.031, 14 leaves, min child 12000) & 2.40 & 2.57 \\
-22 & 2026-01..2026-06 & 1 & no regimes; RF (min leaf 41, max feat. 0.28) & -8.01 & -7.79 \\
+0 & 2015-01..2015-06 & 2 & HMM K=2; local linear (100 leaves, enet rho 0.36 0.0007, tanh, PSD) & 19.53 & 19.53 \\
+1 & 2015-07..2015-12 & 1 & no regimes; local linear (1 leaf, enet rho 0.79 0.0029, tanh, PSD) & 11.46 & 12.66 \\
+2 & 2016-01..2016-06 & 1 & no regimes; local linear (100 leaves, shrink 24, enet rho 0.57 0.00035, tanh, PSD) & 4.68 & 4.68 \\
+3 & 2016-07..2016-12 & 1 & no regimes; local linear (100 leaves, shrink 0.35, enet rho 0.14 1e-05, tanh, PSD) & 3.86 & 3.86 \\
+4 & 2017-01..2017-06 & 1 & no regimes; local linear (1 leaf, no net, tanh, PSD) & 10.55 & 10.55 \\
+5 & 2017-07..2017-12 & 1 & no regimes; local linear (1 leaf, enet rho 0.93 0.001, tanh, PSD) & 15.80 & 15.80 \\
+6 & 2018-01..2018-06 & 1 & no regimes; local linear (100 leaves, shrink 0.17, enet rho 0.5 0.001, tanh, PSD) & 26.62 & 26.62 \\
+7 & 2018-07..2018-12 & 1 & no regimes; local linear (1 leaf, no net, tanh, PSD) & 6.87 & 8.03 \\
+8 & 2019-01..2019-06 & 1 & no regimes; local linear (100 leaves, enet rho 0.5 0.001, tanh, PSD) & 0.38 & 0.87 \\
+9 & 2019-07..2019-12 & 2 & HMM K=2; local linear (1 leaf, no net, tanh, PSD) & 12.06 & 12.71 \\
+10 & 2020-01..2020-06 & 2 & HMM K=2; local linear (1 leaf, no net, tanh, PSD) & 20.44 & 20.44 \\
+11 & 2020-07..2020-12 & 1 & no regimes; local linear (1 leaf, enet rho 0.79 0.0029, tanh, PSD) & 10.55 & 10.72 \\
+12 & 2021-01..2021-06 & 1 & no regimes; local linear (100 leaves, shrink 0.17, enet rho 0.36 0.0007, tanh, PSD) & 11.77 & 11.81 \\
+13 & 2021-07..2021-12 & 1 & no regimes; local linear (1 leaf, enet rho 0.14 0.024, tanh, PSD) & 6.69 & 6.69 \\
+14 & 2022-01..2022-06 & 1 & no regimes; local linear (1 leaf, no net, tanh, PSD) & 14.65 & 14.77 \\
+15 & 2022-07..2022-12 & 1 & no regimes; local linear (100 leaves, shrink 24, no net, tanh, PSD) & 6.33 & 6.33 \\
+16 & 2023-01..2023-06 & 1 & no regimes; local linear (1 leaf, enet rho 0.5 0.0014, tanh, PSD) & 3.67 & 3.67 \\
+17 & 2023-07..2023-12 & 1 & no regimes; local linear (1 leaf, enet rho 0.43 0.0014, tanh, PSD) & 13.83 & 13.83 \\
+18 & 2024-01..2024-06 & 2 & HMM K=2; local linear (1 leaf, enet rho 0.43 0.0014, tanh, PSD) & 16.59 & 16.59 \\
+19 & 2024-07..2024-12 & 2 & HMM K=2; local linear (1 leaf, enet rho 0.43 0.012, tanh, PSD) & 21.79 & 21.79 \\
+20 & 2025-01..2025-06 & 2 & HMM K=2; local linear (1 leaf, enet rho 0.57 0.0007, tanh, PSD) & 19.37 & 19.37 \\
+21 & 2025-07..2025-12 & 1 & no regimes; local linear (1 leaf, enet rho 0.71 0.0014, tanh, PSD) & -0.62 & 1.91 \\
+22 & 2026-01..2026-06 & 1 & no regimes; local linear (1 leaf, enet rho 0.36 0.0059, tanh, PSD) & -9.09 & -6.50 \\
 \bottomrule
 \end{tabular}
 \par\smallskip

@@ -3,24 +3,24 @@
 \toprule
 Model & Period & $R^2_{\mathrm{rel}}$ EW (\%) & $R^2_{\mathrm{rel}}$ VW (\%) \\
 \midrule
-Selected per window & 2012-2015 & -0.48 & -2.30 \\
-Selected per window & 2016-2020 & 10.01 & 9.75 \\
-Selected per window & 2021-2026 & 7.34 & 6.38 \\
-BLT lasso (replication) & 2012-2015 & 1.29 & 0.84 \\
-BLT lasso (replication) & 2016-2020 & 10.26 & 9.47 \\
-BLT lasso (replication) & 2021-2026 & 7.55 & 6.96 \\
-Leg 2 only, no regime & 2012-2015 & 1.46 & 1.30 \\
-Leg 2 only, no regime & 2016-2020 & 9.91 & 9.13 \\
-Leg 2 only, no regime & 2021-2026 & 7.18 & 6.40 \\
-Leg 1 only, no regime & 2012-2015 & -0.48 & -2.30 \\
-Leg 1 only, no regime & 2016-2020 & 9.58 & 9.79 \\
-Leg 1 only, no regime & 2021-2026 & 7.43 & 6.42 \\
-HMM + Leg 1 & 2012-2015 & -7.30 & -11.24 \\
-HMM + Leg 1 & 2016-2020 & 9.13 & 9.01 \\
-HMM + Leg 1 & 2021-2026 & 3.95 & 2.93 \\
-HMM + Leg 2 & 2012-2015 & -5.50 & -9.24 \\
-HMM + Leg 2 & 2016-2020 & 11.04 & 10.35 \\
-HMM + Leg 2 & 2021-2026 & 1.93 & 1.22 \\
+Selected per window & 2012-2015 & -3.17 & -4.21 \\
+Selected per window & 2016-2020 & 10.01 & 9.24 \\
+Selected per window & 2021-2026 & 4.61 & 3.76 \\
+BLT lasso (replication) & 2012-2015 & 2.06 & 1.67 \\
+BLT lasso (replication) & 2016-2020 & 10.21 & 9.22 \\
+BLT lasso (replication) & 2021-2026 & 6.91 & 6.42 \\
+Leg 2 only, no regime & 2012-2015 & 2.36 & 1.91 \\
+Leg 2 only, no regime & 2016-2020 & 10.46 & 9.50 \\
+Leg 2 only, no regime & 2021-2026 & 6.52 & 5.30 \\
+HMM + Leg 2 & 2012-2015 & -5.65 & -9.16 \\
+HMM + Leg 2 & 2016-2020 & 10.70 & 9.87 \\
+HMM + Leg 2 & 2021-2026 & 2.60 & 2.01 \\
+Leg 2, denoised features & 2012-2015 & -4.60 & -5.28 \\
+Leg 2, denoised features & 2016-2020 & 9.44 & 8.75 \\
+Leg 2, denoised features & 2021-2026 & 3.95 & 3.27 \\
+LW shrinkage & 2012-2015 & 8.13 & 5.19 \\
+LW shrinkage & 2016-2020 & -0.83 & -3.82 \\
+LW shrinkage & 2021-2026 & -8.13 & -11.30 \\
 Persistence & 2012-2015 & -37.76 & -37.32 \\
 Persistence & 2016-2020 & -24.19 & -24.31 \\
 Persistence & 2021-2026 & -25.38 & -24.01 \\
@@ -31,6 +31,6 @@ Sector block & 2021-2026 & -46.89 & -52.20 \\
 \end{tabular}
 \par\smallskip
 \begin{minipage}{\linewidth}\footnotesize
-\textbf{Rows.} \textit{Selected per window}: the configuration chosen in each rolling window by the selection rule (highest validation $R^2_{\mathrm{rel}}$, then the simplest within one HAC standard error); any components; \textit{BLT lasso (replication)}: one pooled linear regression on the 25 features with a lasso penalty tuned on validation; no regimes, no tree, identity link: the model of Bollerslev, Li and Tang; \textit{Leg 2 only, no regime}: best local linear model tree (tree size, penalties, link and PSD constraint tuned on validation), one model for all months, no tree ensemble; \textit{Leg 1 only, no regime}: best tree ensemble (gradient boosting or random forest) on the features and pair characteristics, one model for all months; \textit{HMM + Leg 1}: best tree ensemble fitted separately within each HMM regime (number of states $K$ tuned on validation); a month is forecast by the model of its regime; \textit{HMM + Leg 2}: best local linear model tree fitted separately within each HMM regime; \textit{Persistence}: this month's realized correlation $\mathrm{RC}^m$ as next month's forecast; \textit{Sector block}: average realized correlation of the pair's GICS sector pair over the train and validation months.\par
+\textbf{Rows.} \textit{Selected per window}: the configuration chosen in each rolling window by the selection rule (highest validation $R^2_{\mathrm{rel}}$, then the simplest within one HAC standard error); any components; \textit{BLT lasso (replication)}: one pooled linear regression on the 25 features with a lasso penalty tuned on validation; no regimes, no tree, identity link: the model of Bollerslev, Li and Tang; \textit{Leg 2 only, no regime}: best local linear model tree (tree size, penalties, link and PSD constraint tuned on validation), one model for all months, no tree ensemble; \textit{HMM + Leg 2}: best local linear model tree fitted separately within each HMM regime; \textit{Leg 2, denoised features}: best local linear model tree fitted on the 25 features rebuilt from BMN-denoised daily covariances (Bollerslev, Meddahi and Nyawa, 2019); same rows and target as the raw models; \textit{LW shrinkage}: this month's $k$-day realized correlation shrunk toward its cross-sectional mean, $(1-\delta)\hat\rho^{(k)}+\delta\bar\rho^{(k)}$, with $k$ and $\delta$ tuned on validation; \textit{Persistence}: this month's realized correlation $\mathrm{RC}^m$ as next month's forecast; \textit{Sector block}: average realized correlation of the pair's GICS sector pair over the train and validation months.\par
 \textbf{Columns.} \emph{Period}: target years of the test months (BLT's sub-periods). \emph{$R^2_{\mathrm{rel}}$ EW / VW}: as in the full-sample table, on that period's test months only. $R^2_{\mathrm{rel}} = 1-\sum_t\lVert\hat Y_t-Y_t\rVert_F^2/\sum_t\lVert\hat Y^{\mathrm{HAR}}_t-Y_t\rVert_F^2$, in \%: the share of HAR's squared forecast error the model removes; $>0$ means more accurate than HAR. HAR is the pooled OLS of next month's correlation on $\mathrm{RC}^d,\mathrm{RC}^w,\mathrm{RC}^m$, refitted every 6 months on the train and validation months.\par
 \end{minipage}

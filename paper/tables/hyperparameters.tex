@@ -3,82 +3,54 @@
 \toprule
 Hyperparameter & Value & Windows & Best val.\ $R^2_{\mathrm{rel}}$ (\%) & Gap (pp) & Selected \\
 \midrule
-HMM states K (1 = no regimes) & 1 & 23 & 11.94 & 0.76 & 0.91 \\
-HMM states K (1 = no regimes) & 2 & 23 & 9.53 & 3.17 & 0.09 \\
-HMM states K (1 = no regimes) & 3 & 23 & 5.05 & 7.66 & 0.00 \\
-HMM states K (1 = no regimes) & 4 & 23 & 5.05 & 7.66 & 0.00 \\
-Leg 1 model (off, gbt, rf) & gbt & 23 & 9.36 & 3.35 & 0.39 \\
-Leg 1 model (off, gbt, rf) & off & 23 & 11.41 & 1.29 & 0.30 \\
-Leg 1 model (off, gbt, rf) & rf & 22 & 10.96 & 2.20 & 0.30 \\
-GBT learning rate & 1e-1 & 15 & 8.30 & 3.87 & 0.17 \\
-GBT learning rate & 1e-2 & 15 & 9.26 & 3.59 & 0.09 \\
-GBT learning rate & 3e-2 & 19 & 9.08 & 3.91 & 0.13 \\
-GBT leaves per tree & 1e+1 & 18 & 9.29 & 2.56 & 0.26 \\
-GBT leaves per tree & 1e+2 & 7 & 7.78 & 3.94 & 0.00 \\
-GBT leaves per tree & 3e+0 & 5 & 4.69 & 5.60 & 0.04 \\
-GBT leaves per tree & 3e+1 & 15 & 9.28 & 4.54 & 0.09 \\
-GBT min. rows per leaf & 1e+2 & 2 & 9.26 & 3.17 & 0.04 \\
-GBT min. rows per leaf & 1e+3 & 13 & 8.00 & 4.04 & 0.09 \\
-GBT min. rows per leaf & 1e+4 & 13 & 7.03 & 4.46 & 0.09 \\
-GBT min. rows per leaf & 3e+2 & 10 & 9.26 & 2.99 & 0.13 \\
-GBT min. rows per leaf & 3e+3 & 14 & 10.89 & 4.54 & 0.04 \\
-RF min. rows per leaf & 1e+1 & 2 & 5.22 & 5.76 & 0.00 \\
-RF min. rows per leaf & 1e+2 & 11 & 9.72 & 3.20 & 0.04 \\
-RF min. rows per leaf & 1e+3 & 12 & 12.04 & 3.61 & 0.04 \\
-RF min. rows per leaf & 3e+1 & 9 & 6.67 & 4.66 & 0.09 \\
-RF min. rows per leaf & 3e+2 & 11 & 6.87 & 2.84 & 0.13 \\
-RF min. rows per leaf & 3e+3 & 3 & 10.45 & 2.74 & 0.00 \\
-RF feature fraction & 0.2 & 7 & 9.34 & 3.86 & 0.09 \\
-RF feature fraction & 0.3 & 7 & 9.36 & 3.26 & 0.04 \\
-RF feature fraction & 0.4 & 12 & 10.18 & 3.19 & 0.09 \\
-RF feature fraction & 0.5 & 7 & 4.18 & 3.92 & 0.00 \\
-RF feature fraction & 0.6 & 11 & 6.32 & 3.99 & 0.04 \\
-RF feature fraction & 0.7 & 6 & 12.45 & 4.03 & 0.04 \\
-RF feature fraction & 0.8 & 7 & 12.33 & 3.08 & 0.00 \\
-Leg 2 max. leaves & 1 & 23 & 12.21 & 0.49 & 0.30 \\
-Leg 2 max. leaves & 16 & 14 & 12.02 & 3.20 & 0.00 \\
-Leg 2 max. leaves & 2 & 21 & 9.27 & 2.59 & 0.04 \\
-Leg 2 max. leaves & 4 & 15 & 8.92 & 3.13 & 0.04 \\
-Leg 2 max. leaves & 8 & 20 & 10.77 & 2.12 & 0.00 \\
-Leg 2 min. pairs per leaf & 1e+3 & 20 & 10.68 & 1.65 & 0.09 \\
-Leg 2 min. pairs per leaf & 3e+2 & 19 & 8.69 & 3.12 & 0.00 \\
-Leg 2 min. pairs per leaf & 3e+3 & 21 & 10.87 & 2.15 & 0.00 \\
-Cross-leaf shrinkage lambda\_var & 0 & 23 & 11.59 & 1.11 & 0.04 \\
-Cross-leaf shrinkage lambda\_var & 1e+0 & 12 & 7.24 & 4.09 & 0.00 \\
-Cross-leaf shrinkage lambda\_var & 1e+1 & 8 & 3.93 & 4.57 & 0.00 \\
-Cross-leaf shrinkage lambda\_var & 1e-1 & 13 & 5.56 & 5.97 & 0.04 \\
-Cross-leaf shrinkage lambda\_var & 1e-2 & 12 & 5.20 & 5.46 & 0.00 \\
-Cross-leaf shrinkage lambda\_var & 3e+0 & 13 & 9.89 & 3.38 & 0.00 \\
-Cross-leaf shrinkage lambda\_var & 3e+1 & 14 & 8.22 & 2.86 & 0.00 \\
-Cross-leaf shrinkage lambda\_var & 3e-1 & 8 & 5.23 & 3.84 & 0.00 \\
-Cross-leaf shrinkage lambda\_var & 3e-2 & 13 & 8.69 & 2.17 & 0.00 \\
-Elastic-net strength lambda & 0 & 23 & 11.80 & 0.90 & 0.13 \\
-Elastic-net strength lambda & 1e-1 & 23 & -37.11 & 49.81 & 0.00 \\
-Elastic-net strength lambda & 1e-2 & 23 & 9.29 & 3.41 & 0.04 \\
-Elastic-net strength lambda & 1e-3 & 23 & 11.47 & 1.23 & 0.09 \\
-Elastic-net strength lambda & 1e-4 & 23 & 9.46 & 3.24 & 0.00 \\
-Elastic-net strength lambda & 1e-5 & 23 & 9.19 & 3.51 & 0.04 \\
-Elastic-net strength lambda & 3e-2 & 18 & -3.29 & 16.37 & 0.00 \\
-Elastic-net strength lambda & 3e-3 & 19 & 10.06 & 2.95 & 0.04 \\
-Elastic-net strength lambda & 3e-4 & 16 & 11.04 & 2.53 & 0.00 \\
-Elastic-net strength lambda & 3e-5 & 15 & 8.75 & 3.01 & 0.04 \\
-Elastic-net mix rho (0 ridge, 1 lasso) & 0.0 & 9 & 8.69 & 5.60 & 0.00 \\
-Elastic-net mix rho (0 ridge, 1 lasso) & 0.1 & 21 & 9.08 & 3.35 & 0.00 \\
-Elastic-net mix rho (0 ridge, 1 lasso) & 0.2 & 15 & 11.23 & 3.18 & 0.00 \\
-Elastic-net mix rho (0 ridge, 1 lasso) & 0.3 & 12 & 9.95 & 1.35 & 0.04 \\
-Elastic-net mix rho (0 ridge, 1 lasso) & 0.4 & 14 & 5.83 & 6.38 & 0.04 \\
-Elastic-net mix rho (0 ridge, 1 lasso) & 0.5 & 23 & 10.71 & 2.00 & 0.00 \\
-Elastic-net mix rho (0 ridge, 1 lasso) & 0.6 & 18 & 9.47 & 4.24 & 0.09 \\
-Elastic-net mix rho (0 ridge, 1 lasso) & 0.7 & 12 & 6.77 & 4.82 & 0.00 \\
-Elastic-net mix rho (0 ridge, 1 lasso) & 0.8 & 14 & 6.15 & 6.01 & 0.00 \\
-Elastic-net mix rho (0 ridge, 1 lasso) & 0.9 & 15 & 6.16 & 4.60 & 0.04 \\
-Elastic-net mix rho (0 ridge, 1 lasso) & 1.0 & 23 & 9.77 & 2.93 & 0.04 \\
-Link function & identity & 23 & 12.59 & 0.11 & 0.35 \\
-Link function & tanh & 23 & 11.40 & 1.30 & 0.04 \\
-Per-leaf penalty tuning & False & 23 & 11.73 & 0.98 & 0.09 \\
-Per-leaf penalty tuning & True & 15 & 8.78 & 2.50 & 0.00 \\
-PSD constraint in training & False & 23 & 12.48 & 0.22 & 0.30 \\
-PSD constraint in training & True & 23 & 11.62 & 1.09 & 0.09 \\
+HMM states K (1 = no regimes) & 1 & 23 & 10.61 & 0.69 & 0.74 \\
+HMM states K (1 = no regimes) & 2 & 23 & 7.31 & 4.00 & 0.26 \\
+Leg 1 model (off, gbt, rf) & off & 23 & 11.30 & 0.00 & 1.00 \\
+Leg 2 max. leaves & 1 & 23 & 10.86 & 0.44 & 0.70 \\
+Leg 2 max. leaves & 100 & 23 & 10.34 & 0.96 & 0.30 \\
+Leg 2 min. pairs per leaf & 3e+2 & 23 & 10.34 & 0.96 & 0.30 \\
+Cross-leaf shrinkage lambda\_var & 0 & 23 & 9.91 & 1.39 & 0.09 \\
+Cross-leaf shrinkage lambda\_var & 1e+0 & 10 & 7.64 & 0.54 & 0.00 \\
+Cross-leaf shrinkage lambda\_var & 1e+1 & 10 & 7.43 & 0.75 & 0.09 \\
+Cross-leaf shrinkage lambda\_var & 1e+2 & 10 & 7.12 & 1.06 & 0.00 \\
+Cross-leaf shrinkage lambda\_var & 1e-1 & 23 & 9.41 & 1.89 & 0.09 \\
+Cross-leaf shrinkage lambda\_var & 1e-2 & 23 & 8.91 & 2.39 & 0.00 \\
+Cross-leaf shrinkage lambda\_var & 3e+0 & 10 & 7.48 & 0.70 & 0.00 \\
+Cross-leaf shrinkage lambda\_var & 3e+1 & 10 & 7.19 & 0.99 & 0.00 \\
+Cross-leaf shrinkage lambda\_var & 3e-1 & 10 & 7.71 & 0.47 & 0.04 \\
+Cross-leaf shrinkage lambda\_var & 3e-2 & 10 & 7.60 & 0.58 & 0.00 \\
+Elastic-net strength lambda & 0 & 23 & 9.58 & 1.72 & 0.26 \\
+Elastic-net strength lambda & 1e-1 & 23 & -14.59 & 25.89 & 0.00 \\
+Elastic-net strength lambda & 1e-2 & 23 & 9.11 & 2.20 & 0.09 \\
+Elastic-net strength lambda & 1e-3 & 23 & 10.89 & 0.42 & 0.39 \\
+Elastic-net strength lambda & 1e-4 & 23 & 10.03 & 1.27 & 0.00 \\
+Elastic-net strength lambda & 1e-5 & 23 & 9.74 & 1.56 & 0.04 \\
+Elastic-net strength lambda & 3e-2 & 23 & -0.16 & 11.46 & 0.00 \\
+Elastic-net strength lambda & 3e-3 & 23 & 10.05 & 1.25 & 0.04 \\
+Elastic-net strength lambda & 3e-4 & 23 & 10.80 & 0.50 & 0.17 \\
+Elastic-net strength lambda & 3e-5 & 23 & 9.88 & 1.43 & 0.00 \\
+Elastic-net mix rho (0 ridge, 1 lasso) & 0 & 20 & 9.56 & 1.57 & 0.00 \\
+Elastic-net mix rho (0 ridge, 1 lasso) & 0.1 & 20 & 10.31 & 0.82 & 0.09 \\
+Elastic-net mix rho (0 ridge, 1 lasso) & 0.2 & 20 & 10.51 & 0.62 & 0.00 \\
+Elastic-net mix rho (0 ridge, 1 lasso) & 0.3 & 20 & 10.70 & 0.43 & 0.00 \\
+Elastic-net mix rho (0 ridge, 1 lasso) & 0.4 & 20 & 10.86 & 0.27 & 0.26 \\
+Elastic-net mix rho (0 ridge, 1 lasso) & 0.5 & 23 & 11.06 & 0.24 & 0.13 \\
+Elastic-net mix rho (0 ridge, 1 lasso) & 0.6 & 20 & 10.85 & 0.28 & 0.09 \\
+Elastic-net mix rho (0 ridge, 1 lasso) & 0.7 & 20 & 10.74 & 0.39 & 0.04 \\
+Elastic-net mix rho (0 ridge, 1 lasso) & 0.8 & 20 & 10.65 & 0.48 & 0.09 \\
+Elastic-net mix rho (0 ridge, 1 lasso) & 0.9 & 20 & 10.56 & 0.57 & 0.04 \\
+Elastic-net mix rho (0 ridge, 1 lasso) & 1.0 & 23 & 10.76 & 0.55 & 0.00 \\
+Link function & identity & 23 & 10.00 & 1.31 & 0.00 \\
+Link function & tanh & 23 & 11.16 & 0.14 & 1.00 \\
+Per-leaf penalty tuning & False & 23 & 10.34 & 0.97 & 0.30 \\
+Per-leaf penalty tuning & True & 10 & 7.89 & 0.29 & 0.00 \\
+PSD constraint in training & False & 23 & 10.00 & 1.31 & 0.00 \\
+PSD constraint in training & True & 23 & 11.16 & 0.14 & 1.00 \\
+Tree growth lambda\_var (penalized splits) & 0 & 23 & 8.75 & 2.55 & 0.00 \\
+Tree growth lambda\_var (penalized splits) & 1e-1 & 23 & 9.55 & 1.75 & 0.26 \\
+Tree growth lambda\_var (penalized splits) & 1e-2 & 23 & 8.15 & 3.15 & 0.04 \\
+Leg 2 feature set (raw, denoised) & denoised & 23 & 9.13 & 2.17 & 0.00 \\
+Leg 2 feature set (raw, denoised) & raw & 23 & 11.30 & 0.00 & 1.00 \\
 \bottomrule
 \end{tabular}
 \par\smallskip
