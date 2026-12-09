@@ -65,5 +65,14 @@ are marked **open**: they stay configurable, and the team should confirm them.
     1e-7 per name that an exact solver would not make (cost: ~tc × 1e-5 of NAV per day). The
     weights come from the w-step so that neutrality is exact; tighten `eps_abs` / `eps_rel` in
     `RiskConfig` for more precision.
-20. **Python.** The code runs on Python ≥ 3.10 with numpy, pandas and scipy only. Tested on
+20. **Fixed universe on real data.** corrlib's forecasts follow the point-in-time S&P 500, so
+    membership changes monthly, but the backtest holds a fixed asset set (vol state, signal error
+    and previous weights are per asset). `real_data.fixed_universe` keeps the PERMNOs in the
+    forecast universe in every target month of the run that also have a CRSP return on every day
+    from the warm-up on: 310 names for 2015-01 to 2026-06. This is survivorship-biased (no
+    entrants, no delistings); a changing universe is future work. `--max-assets` takes a
+    reproducible random subset for quick runs. Excess returns are `dlyret - rf` (FF daily), and B̂
+    uses mktrf, smb, hml and umd. Forecast months that miss PSD on the sub-universe (float32
+    rounding) are repaired and counted.
+21. **Python.** The code runs on Python ≥ 3.10 with numpy, pandas and scipy only. Tested on
     Python 3.14 with numpy 2.4 and scipy 1.18.

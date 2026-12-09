@@ -222,6 +222,17 @@ end to end (`make risk-sim`). It writes `results/risk/<run>/`: `daily.csv`, `sum
 (`--leverage`, `--tc-bps`, `--ic-min/--ic-max`, `--ic-half-life`, `--phi`, `--error-factors`,
 `--vol-model {ewma,garch}`, `--correlation {pca,shrunk,sample,oracle}`).
 
+## 9. Real data (`saf/risk/real_data.py`, `analysis/run_risk_book.py`)
+
+Inputs from the team Drive `Data` folder, copied under `data/` (gitignored):
+`data/forecasts_har_blt_leg2/year=*/part-*.parquet` (corrlib forecasts; models `HAR`,
+`blt_lasso`, `leg2_no_regime`; `i`, `j` are PERMNOs; `target` is the realized correlation),
+`data/crsp/crsp_dsf_v2_YYYY.parquet` (2014 on, for the warm-up) and
+`data/ff/ff_factors_daily.parquet`. `python analysis/run_risk_book.py` (`make risk-book`) runs
+the book with `leg2_no_regime` as C_t on the fixed universe (DECISIONS 20) and races every
+model against trailing estimates and the realized correlation (hindsight). `--correlation`
+switches the book's C_t; `--start/--end` choose target months.
+
 ## Build order and tests
 
 1. constants, factors, alpha (Table 1, η moments and persistence, IC in expectation);
