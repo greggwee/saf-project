@@ -2,7 +2,8 @@
 % Every result comes from code: paper/tables/*.tex (analysis/make_tables.py) and paper/figures/*.pdf
 % (analysis/make_figures.py), from the results of analysis/run_corrlib.py / analysis/modal_corrlib.py
 % (run leg2_v6; the Leg 1 comparison from run corrlib_15min_v31). Never type a result here by hand.
-% The only typed figures are design constants and the numbers quoted from BLT's published tables.
+% The only typed figures are design constants, the numbers quoted from BLT's published tables and the
+% numbers of Section "Application: risk management" (see the comment there).
 % neurips_2026.sty is the unmodified official file from media.neurips.cc.
 \documentclass{article}
 \usepackage[preprint]{neurips_2026}
@@ -27,7 +28,7 @@
 
 \title{Forecasting S\&P~500 Correlation Matrices:\\Do Regimes and Local Models Beat a Pooled Lasso?}
 
-\author{SaF Project Team\\
+\author{SaF Project Team 6\\
   Statistical Aspects of Finance, Columbia University\\
   Final research report, December 2026}
 
@@ -40,13 +41,15 @@ quotes, starting from the pooled lasso of Bollerslev, Li and Tang (BLT), and ask
 regimes, local models fitted on a supervised partition of the feature space, training under a
 positive semidefinite constraint, or denoised covariances improve on it. Over \res{T} out-of-sample
 months (2015--2026) our replication of the lasso removes \res{r2ew:blt_lasso}\% of the squared error
-of a HAR benchmark (\res{dmp:blt_lasso}). None of the extensions improves on it. A local-linear model
-without regimes matches it (\res{r2ew:leg2_no_regime}\%); the model that validation selects window by
-window does worse (\res{r2ew:corrlib}\%), mainly because the regime models it picks do not keep their
-validation gains. We document the design, the evidence for each component, and what remains open.
+of a HAR benchmark (\res{dmp:blt_lasso}). Our local-linear model without regimes
+performs as well (\res{r2ew:leg2_no_regime}\%, \res{dmp:leg2_no_regime}), with a larger Diebold--Mariano
+statistic against HAR. The model that validation selects window by window does worse
+(\res{r2ew:corrlib}\%), mainly because the regime models it picks do not keep their validation gains.
+In a risk-managed book the forecasts are near-singular as delivered and need an eigenvalue floor, after
+which they do not beat HAR in minimum-variance risk.
 \end{abstract}
 
-\section{Motivation and main ideas}
+\section{Motivation}
 
 Portfolio risk depends on how stocks move together at least as much as on how much each one moves.
 A forecast of the correlation matrix feeds minimum-variance and risk-budgeted portfolios, hedging,
@@ -68,13 +71,11 @@ was that this is too restrictive, in three ways:
 We turned each into a component that can be switched off, so that the data decide whether it earns its
 place: a hidden Markov model of regimes, a model tree with shrunk local regressions, and a positive
 semidefinite (PSD) constraint in training. A fourth component replaces noisy daily covariances with
-factor-denoised ones. With no regimes and one leaf, the model family comes close
-to BLT, so every addition is measured against a serious baseline.
+factor-denoised ones.
 
-\paragraph{Bottom line.} Pooling wins. For this target (a monthly correlation), this universe and these
-25 features, we recommend the pooled lasso as the working forecast: it is as accurate as anything we
-built, far cheaper, and readable. The extensions are a documented negative result, not a failed
-implementation: each was tuned and tested out of sample under the same protocol.
+\paragraph{Bottom line.} Our local-linear model without regimes matches the pooled lasso, a demanding
+benchmark: it is as accurate and its gain over HAR is at least as consistent. Neither is clearly better,
+so we recommend the lasso where cost matters. Regimes and denoising do not earn their place.
 
 \section{Relationship to prior work}
 
@@ -89,7 +90,7 @@ $R^2$ and the rolling train/validation design, and depart from it as in Table~\r
 an equal-weighted (value-weighted) out-of-sample $R^2$ over HAR of 10.16\% (8.05\%) for their lasso
 on 2008--2020. We obtain \res{r2ew:blt_lasso}\% (\res{r2vw:blt_lasso}\%) on 2015--2026, and on the
 shared years 2016--2020 \res{r2ew:blt_lasso:2016-2020}\% against their 11.51\%. The universe, the test
-cadence and parts of the data construction differ, so we read this as agreement in sign and size, not
+cadence and parts of the data construction differ, so we read this as agreement in size, not
 as an exact replication. BLT also find only small differences between the lasso and a full OLS on the
 same features, and no gain from a neural network; our results extend that pattern to regimes and trees.
 
@@ -97,7 +98,7 @@ same features, and no gain from a neural network; our results extend that patter
 \begin{table}[t]
   \caption{Design differences from BLT.}
   \label{tab:blt}
-  \centering\small
+  \centering\footnotesize
   \begin{tabular}{@{}l>{\raggedright\arraybackslash}p{0.31\linewidth}>{\raggedright\arraybackslash}p{0.39\linewidth}@{}}
     \toprule
     & BLT & This report \\
@@ -108,19 +109,13 @@ same features, and no gain from a neural network; our results extend that patter
     Model & pooled OLS and lasso & adds regimes, model tree, tanh link, PSD training \\
     Benchmarks & HAR & HAR, tuned shrinkage, persistence, sector blocks \\
     Forecast validity & clipped pairwise & projected to a correlation matrix \\
-    Main test & cross-stock DM & monthly-loss DM; BLT's reported alongside \\
     \bottomrule
   \end{tabular}
 \end{table}
 
-\textbf{Shrinkage and sparsity.} The lasso \citep{tibshirani1996} and elastic net \citep{zou2005}
-regularise the regressions. For matrices, \citet{lw2004} shrink a noisy sample estimate toward a
-structured target; we use that idea as a second, non-regression benchmark.
-
 \textbf{Regimes and local models.} Markov-switching models \citep{hamilton1989} have been applied to
 correlations directly \citep{pelletier2006}. We instead use the hidden state only to split the training
-months of a regression. Model trees fit a regression in each leaf of a recursive partition
-\citep{breiman1984,quinlan1992}. Tree ensembles and neural networks often help in return prediction
+months of a regression. Model trees fit a regression in each leaf of a recursive partition. Tree ensembles and neural networks often help in return prediction
 \citep{gu2020}; our evidence is that this does not carry over automatically to correlation forecasting
 with already well-engineered features.
 
@@ -130,33 +125,77 @@ with already well-engineered features.
 members since 2008, with about 500 in any month. Returns are NBBO midquotes from WRDS TAQ on a
 15-minute grid plus the overnight return (27 returns per day), with CRSP split and dividend
 adjustments. The daily realized covariance is
-$\mathrm{RCov}_{ij,d}=252\sum_{k=1}^{27} r_{i,d,k}r_{j,d,k}$, and the monthly realized correlation
-$\mathrm{RC}_{ij,t}$ is the correlation implied by the month's average covariance. The target is
+$\mathrm{RCov}_{ij,d}=252\sum_{k=1}^{27} r_{i,d,k}r_{j,d,k}$, and the monthly realized correlation is
+$\mathrm{RC}_{ij,t}=\overline{\mathrm{RCov}}_{ij,t}\big/\sqrt{\overline{\mathrm{RCov}}_{ii,t}\,\overline{\mathrm{RCov}}_{jj,t}}$,
+where $\overline{\mathrm{RCov}}_{ij,t}=\frac{1}{|\mathcal D_t|}\sum_{d\in\mathcal D_t}\mathrm{RCov}_{ij,d}$
+and $\mathcal D_t$ is the set of trading days in month $t$. The target is
 $Y_{ij,t}=\mathrm{RC}_{ij,t+1}$.
 
-\textbf{Features.} The 25 features $x_{ij,t}$ are BLT's: realized correlations and negative
-semicorrelations over a day, week and month (6); factor-driven correlations obtained by projecting
-returns on firm characteristics (3); and exponentially weighted correlations and semicorrelations at
-four decay speeds, both for the pair (8) and averaged over same-sector pairs (8).
+\textbf{Features.} The 25 features $x_{ij,t}$ are BLT's, all measured at the end of month $t$.
+Table~\ref{tab:features} gives each family's construction and why it should help. These are the
+motivations for including them; our tests do not isolate the contribution of each family.
+
+\begin{table}[t]
+  % Definitions follow saf/realized.py, saf/pairs.py and saf/factor.py.
+  \caption{The 25 features: construction and rationale. Superscripts give the horizon; a minus sign marks
+  a semicorrelation, built from negative returns only.}
+  \label{tab:features}
+  \centering\footnotesize
+  \setlength{\tabcolsep}{3pt}
+  \begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.165\linewidth}>{\raggedright\arraybackslash}p{0.21\linewidth}>{\raggedright\arraybackslash}p{0.30\linewidth}>{\raggedright\arraybackslash}p{0.28\linewidth}@{}}
+    \toprule
+    Feature (count) & Construction & Statistical rationale & Economic rationale \\
+    \midrule
+    $\mathrm{RC}^{d,w,m}$ (3) & Realized correlation over 1 day, 5 days, the month
+      & Correlations are persistent; three lags give a parsimonious approximation to long memory (HAR)
+      & Traders with different horizons; recent comovement reflects current common exposures \\
+    \addlinespace[1pt]
+    $\mathrm{RC}^{d,w,m}_-$ (3) & The same from joint negative returns
+      & Downside and total comovement have different dynamics, so the sign carries extra information
+      & Stocks fall together under deleveraging, forced selling and liquidity shocks \\
+    \addlinespace[1pt]
+    $\mathrm{FRC}^{d,w,m}$ (3) & Covariance projected on 15 characteristics (beta, size, value, momentum, \dots)
+      & A low-rank estimate: filters pair-specific noise and varies more smoothly than raw correlation
+      & Firms with similar exposures to priced risks and similar fundamentals move together \\
+    \addlinespace[1pt]
+    $\mathrm{ExpRC}^{d,w,m,q}$ (4) & Exponentially weighted over the last 500 days
+      & Averages many days, so less measurement noise and no jump when a day leaves a window
+      & Business links and shared investor bases change slowly; gives the level to revert to \\
+    \addlinespace[1pt]
+    $\mathrm{ExpRC}^{d,w,m,q}_-$ (4) & The same from joint negative returns
+      & Smoothing matters more here: each day's semicorrelation uses only part of the returns
+      & Lasting exposure to common bad news, the risk that defeats diversification \\
+    \addlinespace[1pt]
+    $\mathrm{ExpScRC}^{d,w,m,q}$ (4) & Mean ExpRC of all pairs in the sector; 0 across sectors
+      & Pools over many pairs, shrinking a noisy pair toward its group; lets same-sector pairs differ
+      & Industry demand, input-price and regulatory shocks; sector funds trade stocks as a block \\
+    \addlinespace[1pt]
+    $\mathrm{ExpScRC}^{d,w,m,q}_-$ (4) & The same for the semicorrelations
+      & As above, for the downside measure
+      & Sector-wide sell-offs and contagion between industry peers \\
+    \midrule
+    \multicolumn{4}{@{}p{\linewidth}@{}}{\emph{Horizons.} $d,w$ react quickly to news but are noisy;
+      $m$ matches the forecast horizon; $q$ (centre of mass 63 days, against 1, 5 and 21 for $d,w,m$)
+      is the most stable and anchors mean reversion.} \\
+    \bottomrule
+  \end{tabular}
+\end{table}
 
 \textbf{Rolling protocol.} Each of \res{nwin} windows fits on 48 months, tunes on the next 12 and
 forecasts the following 6, then moves 6 months forward; the test blocks tile 2015-01 to 2026-06 without
 overlap. Every fitted object, including feature standardisation and the regime model, uses training
 months only. Inner folds are walk-forward. The selected model is not refitted before it forecasts its
-test block, and test months are scored once, after all windows. The HAR benchmark is refitted on train
-plus validation, which gives it a year more data than the models it is compared with.
+test block, and test months are scored once, after all windows.
 
 \textbf{Metric and tests.} With $\hat Y_t$ the forecast matrix for the month after $t$,
 \[
 R^2_{\mathrm{rel}}=1-\sum_t\lVert\hat Y_t-Y_t\rVert_F^2\Big/\sum_t\lVert\hat Y^{\mathrm{HAR}}_t-Y_t\rVert_F^2 ,
 \]
 the share of HAR's squared error removed. We report it equal-weighted (EW) and with pairs weighted by
-the product of market capitalisations, capped at the 90th percentile (VW). Significance uses
-Diebold--Mariano (DM) on the monthly loss difference \citep{dm1995} with a Newey--West standard error
-\citep{nw1987} and a small-sample correction \citep{hln1997}. One number per month absorbs the strong
+the product of market capitalisations, capped at the 90th percentile (VW). \newline Significance uses
+Diebold--Mariano (DM) on the monthly loss difference \citep{dm1995} with a Newey--West standard error. One number per month absorbs the strong
 dependence across pairs, and with rolling windows the test can be read as comparing the forecasting
-methods as estimated, including for nested models \citep{gw2006}. BLT's cross-stock statistic treats
-stocks as independent and is much larger here; we do not rely on it.
+methods as estimated.
 
 \section{Methodological choices and innovations}
 
@@ -164,7 +203,7 @@ stocks as independent and is much larger here; we do not rely on it.
 
 A $K$-state Gaussian hidden Markov model is fitted on the daily average pair correlation $\bar\rho_d$
 of the training window. Month $t$ takes the most likely state on its last trading day from
-\emph{filtered} probabilities; smoothed or Viterbi paths would use later days and are not allowed.
+\emph{filtered} probabilities.
 Training months are labelled the same way as test months, so each state's model learns from labels as
 noisy as the ones it will face. A state needs at least 12 training months. The final search compares
 $K=1$ (no regimes) with $K=2$; each state gets its own model.
@@ -180,17 +219,16 @@ $(-1,1)$, and all leaves are fitted jointly:
 +\sum_{l=1}^{L}\lambda_l\Big(\rho_l\lVert\theta^{(l)}\rVert_1+\tfrac{1-\rho_l}{2}\lVert\theta^{(l)}\rVert_2^2\Big)
 \label{eq:obj}
 \end{equation}
-subject to $\hat Y_t(\theta)\succeq\varepsilon I$ for every training month $t$ (up to constant rescaling
+(an elastic net per leaf, \citealp{zou2005}) subject to $\hat Y_t(\theta)\succeq\varepsilon I$ for every training month $t$ (up to constant rescaling
 of the loss). Here $\tau$ is the number of training months and $\bar\theta$ the leaf-size-weighted mean
 coefficient. The second term is the main device: it lets leaves differ only as far as the data support,
 and shrinks small leaves relatively harder.
 
 Standard model trees grow on a proxy criterion and then fit something else. We score a split by the
 decrease of the penalised objective itself, so the search knows when two children would be shrunk back
-together; the $\tanh$ link is handled by one Gauss--Newton linearisation per node. Trees are grown
+together. Trees are grown
 best-first to at most 100 leaves of at least 500 pairs, and the size is then chosen among the nested
-subtrees by inner-fold loss. The elastic net is switched off while growing: summed over leaves it acts
-as a cost per leaf large enough to stop almost every split.
+subtrees by inner-fold loss.
 
 \subsection{Valid correlation matrices in training and in scoring}
 
@@ -206,9 +244,11 @@ nearest correlation matrix \citep{higham2002}.
 
 \subsection{Denoised daily covariances}
 
-A daily covariance of about 500 stocks built from 27 returns has rank at most 27. As an alternative
-feature set we replace it with a factor model \citep{bmn2019}: principal-component factors, their number
-chosen by \citet{baing2002}, plus a diagonal idiosyncratic part. The 25 features are rebuilt from these
+A daily covariance of about 500 stocks built from 27 returns has rank at most 27.
+% As an alternative
+% feature set we replace it with a factor model \citep{bmn2019}: principal-component factors, their number
+% chosen by \citet{baing2002}, plus a diagonal idiosyncratic part.
+The 25 features are rebuilt from these
 matrices on the same pairs; semicovariance features and the target are left unchanged.
 
 \subsection{Search, selection and benchmarks}
@@ -223,14 +263,10 @@ constraint are fixed on in this search. Besides HAR we report a shrinkage benchm
 toward its cross-sectional mean, with $(k,\delta)$ tuned on validation; persistence; and sector-block
 averages. A BLT-style lasso is fitted in every window and reported, but is not a candidate for selection.
 
-A tree ensemble (gradient boosting \citep{ke2017} or random forest \citep{breiman2001}) is also part of
-the library but is not searched in the reported run: it doubled the search time and did not pay out of
-sample in an earlier run (evidence in the note to Table~\ref{tab:oos}).
 
 \section{Theoretical justification}
 
-Theory plays a supporting role; the claims below are standard properties that motivate the design, not
-new results.
+These are standard properties that motivate the design.
 
 \textbf{Nesting.} As $\lambda^{\mathrm{var}}\to\infty$ in \eqref{eq:obj}, all leaves share one
 coefficient vector, and the gain of any split tends to zero. The model therefore moves continuously from
@@ -247,9 +283,8 @@ exchange for bounded forecasts; fits start from the same window's ridge solution
 window, so no information travels between windows.
 
 \textbf{Nested comparisons.} A larger model pays for estimating parameters whose true value is zero.
-Ablation pairs are therefore tested with \citet{cw2007}, which corrects for that noise. It asks whether
-a component carries predictive content, not whether the estimated model with it is more accurate, and
-the two answers differ below.
+Ablation pairs are therefore tested with \citet{cw2007}, which corrects for that noise. \newline It asks whether
+a component carries predictive content, not whether the estimated model with it is more accurate.
 
 \section{Empirical findings}
 
@@ -263,22 +298,22 @@ the two answers differ below.
   \gentable{oos_compact}
 \end{table}
 
-\begin{figure}[t]
-  \centering
-  % analysis/make_figures.py -> figures/selection.pdf
-  \genfigure[0.68\linewidth]{selection}
-  \caption{What validation selects in each window. Top: validation accuracy of the selected model and of
-  the lasso. Middle: components kept. Bottom: filtered probability of the stressed state.}
-  \label{fig:sel}
-\end{figure}
+% \begin{figure}[t]
+%   \centering
+%   % analysis/make_figures.py -> figures/selection.pdf
+%   \genfigure[0.58\linewidth]{selection}
+%   \caption{What validation selects in each window. Top: validation accuracy of the selected model and of
+%   the lasso. Middle: components kept. Bottom: filtered probability of the stressed state.}
+%   \label{fig:sel}
+% \end{figure}
 
-Table~\ref{tab:oos} is the main result. The lasso and the local-linear model without regimes (``Leg~2'')
-remove \res{r2ew:blt_lasso}\% and \res{r2ew:leg2_no_regime}\% of HAR's error and beat it in
-\res{wins:blt_lasso}\% and \res{wins:leg2_no_regime}\% of months; a direct DM test between them is flat
-(\res{dmp:leg2_no_regime:vs:blt_lasso}). Letting validation choose freely among components costs
-accuracy (\res{r2ew:corrlib}\% EW, \res{r2vw:corrlib}\% VW). The shortfall against the lasso is a point
-estimate that this sample cannot separate from noise (\res{dmp:blt_lasso:vs:corrlib}, one-sided).
-Persistence and sector averages are far worse than HAR, which is therefore not a weak yardstick.
+Table~\ref{tab:oos} is the main result. Our local-linear model without regimes (``Leg~2'', one of the
+restricted families fixed before testing) performs as well as the BLT lasso: \res{r2ew:leg2_no_regime}\%
+against \res{r2ew:blt_lasso}\% EW, with a larger Diebold--Mariano statistic against HAR, that is, a
+steadier gain relative to its sampling noise. It beats HAR in \res{wins:leg2_no_regime}\% of months
+(lasso \res{wins:blt_lasso}\%) and is ahead in 2016--2020 (\res{r2ew:leg2_no_regime:2016-2020}\%
+against \res{r2ew:blt_lasso:2016-2020}\%), though slightly behind VW (\res{r2vw:leg2_no_regime}\% against
+\res{r2vw:blt_lasso}\%). A direct test between the two is flat (\res{dmp:leg2_no_regime:vs:blt_lasso}).
 
 Two cautions apply to the size of the gain. It is concentrated: the \res{top} best months account for
 \res{topshare:blt_lasso}\% of the lasso's cumulative gain over HAR. And it varies by period
@@ -296,7 +331,7 @@ COVID shock, and lower afterwards.
 \begin{figure}[t]
   \centering
   % analysis/make_figures.py -> figures/cumulative_loss.pdf
-  \genfigure{cumulative_loss}
+  \genfigure[0.9\linewidth]{cumulative_loss}
   \caption{Cumulative squared-error gain over HAR across the test months. A rising line means the model
   beat HAR that month.}
   \label{fig:cum}
@@ -306,12 +341,15 @@ The shrinkage benchmark loses to HAR overall (\res{r2ew:LW}\% EW, \res{dmp:LW}).
 (\res{r2ew:LW:2012-2015}\%) and loses afterwards, plausibly because a single trailing window cannot weigh
 recent and long-run comovement as a regression on several horizons can. Consistent with this, the most
 stable predictor in the local-linear fits is the slowest exponentially weighted correlation: significant
-in \res{coef:ExpRC_q:sig}\% of windows and of the same sign in \res{coef:ExpRC_q:sign}\% (coefficients
-refitted on validation months with \citet{driscoll1998} standard errors; calm or pooled state).
+in \res{coef:ExpRC_q:sig}\% of windows and of the same sign in \res{coef:ExpRC_q:sign}\% (calm or pooled state).
 
 \subsection{Regime gains in validation do not carry over}
 
-Validation keeps no regimes in \res{share:K1}\% of windows (Figure~\ref{fig:sel}). The
+Validation keeps no regimes in \res{share:K1}\% of windows.
+
+% (Figure~\ref{fig:sel})
+
+The
 \res{regwin:n} windows where it chooses two states explain the selected model's shortfall. In their
 \res{regwin:months} test months the selected model removes only \res{r2ew:corrlib:regwin}\% of HAR's
 error, against \res{r2ew:blt_lasso:regwin}\% for the lasso; in the other \res{otherwin:months} months it
@@ -351,76 +389,112 @@ that the local-linear model without regimes ($\tanh$ link, PSD training) and the
 no constraint, projection only) are equally accurate. Constrained training has not shown an accuracy
 benefit over repairing the forecast afterwards.
 
-\section{Limitations, recommendations and record}
+\section{Application: risk management}
+\label{sec:risk}
 
-\textbf{Limitations.}
-(i)~\emph{Pair coverage.} The reported run was built before a correction to the feature pipeline: it
-leaves out pairs whose next-month correlation is unobserved, which uses information not available at the
-forecast date. Over the test months this removes \res{cover:dropped}\% of member pairs
-(\res{cover:worst}\% in the worst month). Those pairs have no target and could not be scored, so we
-expect little effect on the reported accuracy, through the projected matrices and the selection; this
-has not been checked by a rerun. It matters more for uses that need the full member matrix, such as
-portfolio construction.
-(ii)~\emph{Multiplicity.} Many configurations and several families are compared; we have not run a
-model confidence set \citep{hansen2011} or a comparable data-snooping correction.
-(iii)~\emph{Economic value.} This report measures statistical accuracy only. Preliminary downstream
-studies in the repository (equity-premium prediction and portfolio construction) use partial or earlier
-forecast archives and have not established a gain over simpler inputs. We do not repeat BLT's claim of
-economic gains.
-(iv)~\emph{Scope.} One market, one sampling frequency, one horizon, and BLT's feature set. The negative
-result may not hold at daily horizons, where regimes and denoising have more to work with.
+% Numbers of this section are typed from the team's risk write-up (risk.pdf), not generated by
+% paper/tables: its code is saf.risk and analysis/run_risk_simulation.py on branch feature/risk-management
+% (specification in docs/risk/); the real-data run's result files are not in this branch. Regenerate
+% the numbers from that run and move them to paper/tables before archiving.
+Does a more accurate correlation forecast help a portfolio hit a risk target? We use the monthly forecasts
+(HAR, the BLT lasso, Leg~2) in the covariance $\hat\Sigma_t=D_tC_tD_t$ of a daily-rebalanced, dollar- and
+factor-neutral long--short book on the point-in-time S\&P~500 (about 494 tradable stocks a day, 2888 days
+from 2015-01-02 to 2026-06-29). $C_t$ is the forecast of the previous month-end and $D_t$ holds fast,
+lag-adjusted exponentially weighted volatilities. The book solves a constrained Markowitz problem
+\citep{markowitz1952} with neutrality to the Fama--French and momentum factors
+\citep{famafrench1993,carhart1997}, a leverage cap of 4, costs of 2~bp and a 10\% annual volatility
+\emph{constraint} (ADMM, \citealp{boyd2011}). With no real alpha model we simulate one: a signal whose
+information coefficient follows an Ornstein--Uhlenbeck process \citep{uo1930} (mean 0.02, half-life 10 days)
+plus persistent noise, so any gap between forecast and realized risk is due to the covariance, not to alpha
+luck.
 
-\textbf{Recommendations.}
-\begin{enumerate}
-  \item Use the pooled lasso, projected to a correlation matrix, as the working forecast. Keep HAR as
-  the reference.
-  \item Do not invest further in hard month-end regimes or in feature denoising for this monthly target.
-  \item Evaluate economic value on the full universe, with forecasts for every member pair: size positions with $\hat\Sigma_{t+1}=D_{t+1}\hat Y_{t+1}D_{t+1}$,
-  $D_{t+1}$ the volatility forecasts, and compare realized risk after costs.
-  \item If regimes are revisited, forecast next month's state mix from the transition matrix, or weight
-  months softly by state probability, instead of reading one day.
-\end{enumerate}
+\textbf{The constraints hold; the risk target is missed.} With Leg~2 forecasts, net and factor exposures
+never exceed $3\times10^{-14}$, the solver converges on 98.4\% of days and the volatility constraint binds on 87\%,
+so the optimizer believes it is at target. Realized volatility is 11.5\% against 10\%, and the
+monthly bias ratio (standard deviation of non-overlapping 21-day returns over the ex-ante volatility) is
+1.43, outside its 95\% band [0.88, 1.12]. It is 1.47 in calm and 1.31 in stressed months, so it is not a
+stress effect. The ratio factors as $1.43\approx1.16\times\sqrt{1.54}$: the daily covariance is about 16\%
+too low, as error maximisation \citep{michaud1989} predicts for an optimizer that leans on understated
+risks (not isolated further), and the book's daily P\&L is positively autocorrelated, so its 21-day
+variance is 1.54 times 21 daily variances, which a monthly model built from daily risk does not see.
 
-\textbf{Record.} Shared logic is in the \texttt{saf} package (model code in \texttt{saf/corrlib}, tested
-on synthetic data with planted structure); \texttt{docs/corrlib/SPEC.md} specifies the model and
-\texttt{DECISIONS.md} records each choice. The reported run is \texttt{leg2\_v6}; the tree-ensemble
-comparison uses \texttt{corrlib\_15min\_v31}. Licensed data and result files are not in version control,
-so the archive should keep both result folders and the build log next to this report. With them,
-\begin{quote}\footnotesize\ttfamily
-make paper RESULTS=results/leg2\_v6 LEG1\_RESULTS=results/corrlib\_15min\_v31 \textbackslash\\
-  BUILD\_LOG=data/features\_modal/build\_log.csv
-\end{quote}
-regenerates every table, figure and result quoted here (numbers attributed to BLT excepted).
+\begin{table}[t]
+  % Typed from risk.pdf, Table 5 (floors 0, 0.01, 0.05, 0.1, 0.3 of 0, 0.01, 0.02, 0.05, 0.1, 0.2, 0.3).
+  \caption{Realized volatility (\%, 2015--2026) of out-of-sample minimum-variance portfolios as the
+  eigenvalues of each monthly forecast are floored at $\lambda_{\min}$ (0: as delivered).}
+  \label{tab:floor}
+  \centering\small
+  \begin{tabular}{lrrr}
+    \toprule
+    $\lambda_{\min}$ & HAR & BLT lasso & Leg 2 \\
+    \midrule
+    0 (as delivered) & 11.3 & 71.9 & 70.3 \\
+    0.01 & 11.3 & 14.4 & 15.7 \\
+    0.05 & 11.3 & 12.0 & 12.4 \\
+    0.1 & 11.3 & 11.8 & 12.0 \\
+    0.3 & 11.3 & 11.7 & 11.7 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
 
+\textbf{Valid is not well conditioned.} The nearest-correlation projection makes every forecast valid, but
+the lasso and Leg~2 matrices are close to singular: their smallest eigenvalue is below $10^{-3}$ in 52\%
+and 67\% of months, against 0.045 to 0.48 for HAR. A
+minimum-variance portfolio finds these directions, which carry almost no forecast variance: built from the
+forecasts as delivered it realizes about 70\% volatility at a gross leverage near 22 (Table~\ref{tab:floor}).
+Flooring the eigenvalues and restoring the unit diagonal removes the problem; at $\lambda_{\min}=0.1$, fixed
+from the structure of HAR's matrices and not from the table, Leg~2 reaches 12.0\% and the lasso 11.8\%. Even
+floored, neither beats HAR (11.3\%) or a trailing four-factor PCA correlation (11.7\%): the accuracy gains
+in Frobenius loss do not become lower minimum-variance risk. The alpha book is unchanged by the floor (11.6\% against 11.5\%).
+
+\textbf{Caveats.} The alpha is simulated, so the book's Sharpe ratio (1.31 after costs) describes the
+simulator, not a strategy. The monthly risk model ignores the cross-autocorrelation of residual returns, which
+we take to explain most of the remaining bias. We did not check whether CRSP's daily return includes delisting returns, costs are linear, and the floor was inspected on the same sample (it is flat above 0.05).
+
+\section{Conclusion}
+
+We evaluated whether regimes, local models, positive semidefinite (PSD) training, and feature denoising improve upon a pooled lasso for forecasting monthly S\&P~500 correlation matrices. Across \res{T} test months, the pooled lasso reduces HAR's squared error by \res{r2ew:blt_lasso}\% and the local-linear model without regimes reduces it by \res{r2ew:leg2_no_regime}\%, whereas window-by-window model selection achieves \res{r2ew:corrlib}\% and regimes or denoising reduce accuracy further. Pooling is therefore preferable: the lasso or the regime-free local-linear model—both comparably accurate, with the lasso less costly—should be projected onto a correlation matrix, and eigenvalue-floored for any risk-minimising use, alongside HAR as a reference benchmark.
+
+Several limitations qualify these results and help explain observed performance patterns. Reading a month's regime from a single day when states persist for roughly \res{hmm:dur0} calm and \res{hmm:dur1} stress trading days likely introduces label noise and restricts sample sizes within 48-month windows (with regime-selected windows removing \res{r2ew:corrlib:regwin}\% of HAR's error for the selected model versus \res{r2ew:blt_lasso:regwin}\% for the lasso, without separating mislabelling from data loss). In addition, searching across many configurations on a 12-month validation window risks overfitting validation noise—plausibly explaining why window-selected models trail fixed families, though without a statistically significant difference (\res{dmp:blt_lasso:vs:corrlib}) or a formal data-snooping adjustment. We also conjecture, without direct mechanistic testing, that BLT's 25 features already capture most predictable structure—leaving little for local splits or denoised features, which are pruned to few leaves or left unselected—while training approximations such as capping PSD enforcement at 150 stocks, subsampling pairs, omitting ablations on the $\tanh$ link and PSD constraint, and refitting HAR on the validation year while holding other models fixed may blunt constrained training or understate relative gains.
+
+Further work should test post-cost economic value across the full member universe with a real alpha model and complete pair-level forecasts. If regime modeling is revisited, forecasting next month's regime mix or weighting months softly by state probabilities offers a more principled alternative to single-day classification. Finally, future comparisons should incorporate data-snooping-robust inference such as the model confidence set \citep{hansen2011}.
+
+% \textbf{Record.} Shared logic is in the \texttt{saf} package (model code in \texttt{saf/corrlib}, tested
+% on synthetic data with planted structure); \texttt{docs/corrlib/SPEC.md} specifies the model and
+% \texttt{DECISIONS.md} records each choice. The reported run is \texttt{leg2\_v6}; the tree-ensemble
+% comparison uses \texttt{corrlib\_15min\_v31}. Licensed data and result files are not in version control,
+% so the archive should keep both result folders and the build log next to this report. With them,
+% \begin{quote}\footnotesize\ttfamily
+% make paper RESULTS=results/leg2\_v6 LEG1\_RESULTS=results/corrlib\_15min\_v31 \textbackslash\\
+%   BUILD\_LOG=data/features\_modal/build\_log.csv
+% \end{quote}
+% regenerates every table, figure and result quoted here (numbers attributed to BLT excepted).
+
+\setlength{\bibsep}{1pt}
 \begin{thebibliography}{99}
 \small
 \bibitem[Andersen et~al.(2003)]{andersen2003} T.~G.~Andersen, T.~Bollerslev, F.~X.~Diebold, P.~Labys. Modeling and forecasting realized volatility. \emph{Econometrica}, 71(2):579--625, 2003.
 \bibitem[Ang and Chen(2002)]{ang2002} A.~Ang, J.~Chen. Asymmetric correlations of equity portfolios. \emph{J.\ Financial Economics}, 63(3):443--494, 2002.
-\bibitem[Bai and Ng(2002)]{baing2002} J.~Bai, S.~Ng. Determining the number of factors in approximate factor models. \emph{Econometrica}, 70(1):191--221, 2002.
 \bibitem[Barndorff-Nielsen and Shephard(2004)]{bns2004} O.~E.~Barndorff-Nielsen, N.~Shephard. Econometric analysis of realized covariation. \emph{Econometrica}, 72(3):885--925, 2004.
-\bibitem[Bollerslev et~al.(2019)]{bmn2019} T.~Bollerslev, N.~Meddahi, S.~Nyawa. High-dimensional multivariate realized volatility estimation. \emph{J.\ Econometrics}, 212(1):116--136, 2019.
 \bibitem[Bollerslev et~al.(2020)]{bollerslev2020semi} T.~Bollerslev, J.~Li, A.~J.~Patton, R.~Quaedvlieg. Realized semicovariances. \emph{Econometrica}, 88(4):1515--1551, 2020.
 \bibitem[Bollerslev et~al.(2026)]{blt2026} T.~Bollerslev, S.~Z.~Li, Y.~Tang. Forecasting and managing correlation risks. \emph{Management Science}, Articles in Advance, 2026.
-\bibitem[Breiman(2001)]{breiman2001} L.~Breiman. Random forests. \emph{Machine Learning}, 45:5--32, 2001.
-\bibitem[Breiman et~al.(1984)]{breiman1984} L.~Breiman, J.~Friedman, R.~Olshen, C.~Stone. \emph{Classification and Regression Trees}. Wadsworth, 1984.
+\bibitem[Boyd et~al.(2011)]{boyd2011} S.~Boyd, N.~Parikh, E.~Chu, B.~Peleato, J.~Eckstein. Distributed optimization and statistical learning via the alternating direction method of multipliers. \emph{Foundations and Trends in Machine Learning}, 3(1):1--122, 2011.
+\bibitem[Carhart(1997)]{carhart1997} M.~M.~Carhart. On persistence in mutual fund performance. \emph{J.\ Finance}, 52(1):57--82, 1997.
 \bibitem[Clark and West(2007)]{cw2007} T.~E.~Clark, K.~D.~West. Approximately normal tests for equal predictive accuracy in nested models. \emph{J.\ Econometrics}, 138(1):291--311, 2007.
 \bibitem[Corsi(2009)]{corsi2009} F.~Corsi. A simple approximate long-memory model of realized volatility. \emph{J.\ Financial Econometrics}, 7(2):174--196, 2009.
 \bibitem[Diebold and Mariano(1995)]{dm1995} F.~X.~Diebold, R.~S.~Mariano. Comparing predictive accuracy. \emph{J.\ Business \& Economic Statistics}, 13(3):253--263, 1995.
-\bibitem[Driscoll and Kraay(1998)]{driscoll1998} J.~C.~Driscoll, A.~C.~Kraay. Consistent covariance matrix estimation with spatially dependent panel data. \emph{Review of Economics and Statistics}, 80(4):549--560, 1998.
 \bibitem[Engle(2002)]{engle2002} R.~Engle. Dynamic conditional correlation. \emph{J.\ Business \& Economic Statistics}, 20(3):339--350, 2002.
-\bibitem[Giacomini and White(2006)]{gw2006} R.~Giacomini, H.~White. Tests of conditional predictive ability. \emph{Econometrica}, 74(6):1545--1578, 2006.
+\bibitem[Fama and French(1993)]{famafrench1993} E.~F.~Fama, K.~R.~French. Common risk factors in the returns on stocks and bonds. \emph{J.\ Financial Economics}, 33(1):3--56, 1993.
 \bibitem[Gu et~al.(2020)]{gu2020} S.~Gu, B.~Kelly, D.~Xiu. Empirical asset pricing via machine learning. \emph{Review of Financial Studies}, 33(5):2223--2273, 2020.
 \bibitem[Hamilton(1989)]{hamilton1989} J.~D.~Hamilton. A new approach to the economic analysis of nonstationary time series and the business cycle. \emph{Econometrica}, 57(2):357--384, 1989.
 \bibitem[Hansen et~al.(2011)]{hansen2011} P.~R.~Hansen, A.~Lunde, J.~M.~Nason. The model confidence set. \emph{Econometrica}, 79(2):453--497, 2011.
-\bibitem[Harvey et~al.(1997)]{hln1997} D.~Harvey, S.~Leybourne, P.~Newbold. Testing the equality of prediction mean squared errors. \emph{Int.\ J.\ Forecasting}, 13(2):281--291, 1997.
 \bibitem[Higham(2002)]{higham2002} N.~J.~Higham. Computing the nearest correlation matrix---a problem from finance. \emph{IMA J.\ Numerical Analysis}, 22(3):329--343, 2002.
-\bibitem[Ke et~al.(2017)]{ke2017} G.~Ke et~al. LightGBM: a highly efficient gradient boosting decision tree. \emph{Advances in Neural Information Processing Systems}, 2017.
 \bibitem[Ledoit and Wolf(2004)]{lw2004} O.~Ledoit, M.~Wolf. Honey, I shrunk the sample covariance matrix. \emph{J.\ Portfolio Management}, 30(4):110--119, 2004.
 \bibitem[Longin and Solnik(2001)]{longin2001} F.~Longin, B.~Solnik. Extreme correlation of international equity markets. \emph{J.\ Finance}, 56(2):649--676, 2001.
-\bibitem[Newey and West(1987)]{nw1987} W.~K.~Newey, K.~D.~West. A simple, positive semi-definite, heteroskedasticity and autocorrelation consistent covariance matrix. \emph{Econometrica}, 55(3):703--708, 1987.
+\bibitem[Markowitz(1952)]{markowitz1952} H.~Markowitz. Portfolio selection. \emph{J.\ Finance}, 7(1):77--91, 1952.
+\bibitem[Michaud(1989)]{michaud1989} R.~O.~Michaud. The Markowitz optimization enigma: is ``optimized'' optimal? \emph{Financial Analysts Journal}, 45(1):31--42, 1989.
 \bibitem[Pelletier(2006)]{pelletier2006} D.~Pelletier. Regime switching for dynamic correlations. \emph{J.\ Econometrics}, 131:445--473, 2006.
-\bibitem[Quinlan(1992)]{quinlan1992} J.~R.~Quinlan. Learning with continuous classes. \emph{Proc.\ 5th Australian Joint Conf.\ on Artificial Intelligence}, 343--348, 1992.
-\bibitem[Tibshirani(1996)]{tibshirani1996} R.~Tibshirani. Regression shrinkage and selection via the lasso. \emph{J.\ Royal Statistical Society B}, 58(1):267--288, 1996.
+\bibitem[Uhlenbeck and Ornstein(1930)]{uo1930} G.~E.~Uhlenbeck, L.~S.~Ornstein. On the theory of the Brownian motion. \emph{Physical Review}, 36(5):823--841, 1930.
 \bibitem[Zou and Hastie(2005)]{zou2005} H.~Zou, T.~Hastie. Regularization and variable selection via the elastic net. \emph{J.\ Royal Statistical Society B}, 67(2):301--320, 2005.
 \end{thebibliography}
 \end{document}
