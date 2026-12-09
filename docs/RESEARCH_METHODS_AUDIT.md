@@ -116,3 +116,49 @@ Accordingly, this audit recommends a producer handoff and independent release co
 - If a paper-control robustness exercise is desired, obtain the eight actual control series with a documented information/release convention. A sum of squared origin-month `sprtrn` daily returns can be labeled a **svar-like** available-data diagnostic, not an exact reproduction of the paper's Welch–Goyal input vintage. Do not substitute FF size/value factors for macro controls.
 
 Further computational checks and honest disclosure can make this work reproducible and defensible. They cannot warrant a claim of “100% correct” data timing or universal investment superiority while the source universe and historical information set remain unresolved.
+
+## 6. Implemented repair and the remaining historical rerun
+
+The source findings above describe the cited **pre-repair revision**. The repair branch changes the default pipeline; it does not retroactively change any downloaded prediction archive or its saved performance tables.
+
+### Plain-language explanation
+
+At the end of January, a forecast may use January information. It cannot decide whether to include a stock using whether that stock will have enough observations in February. A future halt or delisting can make a February correlation impossible to measure. The forecast must still be made for an origin-eligible pair; only its later accuracy score is unavailable. A legitimate missing-feature rule based on January history is a different rule and remains separately documented.
+
+### What the code now does
+
+- `saf.pairs.pair_table` retains every unordered origin-member pair, even when its future target is missing. Pair weights and identities do not depend on the target.
+- Feature builders export independent origin membership/capitalization snapshots and a completion record with source/output hashes. The model-input builder rejects legacy filtered pair tables, missing snapshots and partial/stale builds. Its per-pair and per-stock eligibility reports identify incomplete **origin** features, split variables or capitalizations; a missing future target is never a reason to exclude a forecast row.
+- Daily market/HMM aggregates use an independent previous-month-end membership/capitalization snapshot. They do not recover membership from scored pairs or substitute a later snapshot. Planned NYSE intervals support purging without requiring an observed future target month.
+- The Corrlib loader keeps nullable targets. Training and validation require observed historical labels; test prediction uses origin-feature rows independently of their eventual label. Saved split usability is recomputed from actual labeled training/validation rows and test feature coverage. Full historical test-origin blocks are supported; partial latest live blocks are explicitly unsupported.
+- Prediction exports keep the complete eligible forecast index and an explicit `has_target` scoring flag. Finite observed labels are validated. Training/evaluation guards bind saved fits to the frozen input and model-source hashes; old untracked or stale fitted windows must be refitted, not relabeled by re-exporting them.
+- The full-universe evaluator retains all supplied valid forecasts for ERP averages and tradable portfolio targets. Only correlation-loss scoring applies the finite-label mask. It records forecast/label coverage separately, leaves wholly unscored months explicit, and does not compress missing-month gaps into a supposedly consecutive bootstrap history. A hindsight correlation oracle is unavailable when its required future correlations are unknown; tradable methods do not acquire fabricated targets.
+
+These are code-level guarantees tested with synthetic missing-label, halt/new-listing, entire-unknown-month and future-mutation cases. They do not certify every source characteristic's release lag, the exact historical producer configuration, or missing realized settlement returns.
+
+### Rebuild from the shared intermediate data
+
+`saf.origin_rebuild` and its thin CLI reuse the team's existing `daily/YYYY-MM.npz` and full `chars_YYYY-MM.parquet` files. They independently reconcile characteristics against committed origin-date membership, regenerate the complete pair feature rows, preserve nullable targets, and write new completion/provenance files. Original source files remain unchanged. A missing entire future block is permitted; missing or truncated required **past/origin** blocks stop the build.
+
+Use fresh directories and supply the preceding month's stock snapshot as well as every requested origin's snapshot:
+
+```sh
+python data/scripts/rebuild_origin_features.py \
+  --features /path/to/shared/features \
+  --out data/features_origin_safe \
+  --start 2009-12 --end 2026-05
+
+python data/scripts/build_model_inputs.py \
+  --features data/features_origin_safe \
+  --daily-dir /path/to/shared/features/daily \
+  --out data/model_inputs_origin_safe \
+  --start 2009-12 --end 2026-05
+
+python analysis/run_corrlib.py windows --inputs data/model_inputs_origin_safe
+```
+
+Next recover and retain the **original producer's** search configuration, seeds and fitting/refit protocol, then fit into a new results directory and export the predictions. The convenience CLI's `fast`, `default` and `smoke` grids must not be assumed equivalent to an independently produced archive. A smoke fit proves that code runs; it does not replace the research model. Changing an input vintage intentionally invalidates the conservative saved-fit fingerprint guard.
+
+Finally rerun the four-section evaluation, added stock strategies and robustness audit against the corrected forecasts and common realized return data. Verify restored members' daily and terminal/OTC/settlement returns first; never invent a zero return, a total loss or a pre-failure liquidation to make the ledger run. Raw HAR/BLT pair predictions and coverage are still needed for definitive same-pair comparisons with those models.
+
+Until those stages are completed, existing numerical results remain **conditional on the old archive**, and a code repair or feature-only pilot must not be described as a completed corrected historical backtest.

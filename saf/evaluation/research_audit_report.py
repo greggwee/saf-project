@@ -375,14 +375,14 @@ def build_research_audit_report(input_dir: Path, output_path: Path) -> None:
         size=8.5,
         height=32,
     )
-    y = heading(c, "Source-based concern: future target availability", y)
+    y = heading(c, "Historical source concern: future target availability", y)
     y = text(
-        "Repository source inspection identified a path that removes pair rows when the forward realized target is missing. Returned pair rows are then used to derive monthly securities and market-level model inputs. A training-label mask is appropriate for fitting; reusing it to define inference eligibility or predictor aggregates can transmit future availability into origin information.",
+        "The audited legacy source revision contained a path that removed pairs when the forward target was missing and used those rows for market-level inputs. A training-label mask is appropriate for fitting; it must not define origin forecast eligibility or predictor aggregates. The repaired builder separates these policies, but changing code does not repair earlier downloaded forecasts: affected inputs and fitted forecasts must be rebuilt, traced and independently validated.",
         y,
     )
     y = box(
-        "Known symptom, unresolved producer attribution",
-        "SVB and Signature appear in February 2023 forecast coverage but disappear from March coverage before their failures. This is a material archive limitation. The supplied producer revision and exact export path are not independently proven, so a source-code concern is not by itself proof of how the actual archived forecasts were produced.",
+        "Original archive symptom, unresolved producer attribution",
+        "The original supplied archive omitted SVB and Signature from March 2023 coverage before their failures. That historical finding must not be automatically assigned to a replacement archive: use its computed membership audit. The original producer revision and exact export path were not independently proven. Restoring omitted names also requires verified realized terminal/settlement returns.",
         y,
     )
     y = text(

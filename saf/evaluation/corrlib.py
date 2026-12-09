@@ -219,11 +219,12 @@ def load_corrlib_run(
 
     Month bounds apply to target months, INCLUDING ERP training history. Explicit
     assets are a prespecified subset, never a future-return availability filter.
-    Missing targets/pairs are rejected, not silently intersected or imputed.
+    Unknown future targets are retained as NaN and never select the forecast
+    universe. Missing forecasts remain errors; no outcome or pair is imputed.
     """
     if len(models) < 2 or len(set(models)) != len(models):
         raise ValueError("Choose at least two distinct archived model columns, e.g. corrlib HAR.")
-    reserved = {"month", "target_month", "i", "j", "target", "cap_i", "cap_j", "window"}
+    reserved = {"month", "target_month", "i", "j", "target", "has_target", "cap_i", "cap_j", "window"}
     if reserved.intersection(models):
         raise ValueError("Forecast metadata/targets cannot be selected as model columns.")
     aliases = {name: re.sub(r"[^A-Za-z0-9_]", "_", name) for name in models}
@@ -260,9 +261,9 @@ def load_corrlib_run(
     for condition in filters:
         predicate = condition if predicate is None else predicate & condition
     frame = dataset.to_table(columns=columns, filter=predicate).to_pandas()
-    if frame[required].isna().any().any():
+    if frame[[c for c in required if c != "target"]].isna().any().any():
         raise ValueError(
-            "Forecasts and realized targets must be observed; retain/audit missing future targets upstream before portfolio evaluation."
+            "Forecasts, identifiers and dates must be observed; only future target labels may be missing."
         )
     frame["month"] = pd.to_datetime(frame.month)
     frame["target_month"] = pd.to_datetime(frame.target_month)
@@ -291,7 +292,8 @@ def load_corrlib_run(
     realized = validate_realized(
         frame.rename(columns={"i": "stock_i", "j": "stock_j", "target": "realized_correlation"})[
             ["target_month", "stock_i", "stock_j", "realized_correlation"]
-        ]
+        ],
+        allow_missing_labels=True,
     )
     names = set(forecasts.stock_i) | set(forecasts.stock_j)
     if selected_assets is not None and names != selected_assets:
@@ -301,6 +303,11 @@ def load_corrlib_run(
     market = read_market_returns(market_returns, market_units)
     metadata_path = Path(run_dir) / "evaluation_metadata.json"
     description = json.loads(metadata_path.read_text()) if metadata_path.is_file() else {}
+    label_keys = ["target_month", "stock_i", "stock_j"]
+    retained_labels = forecasts[label_keys].drop_duplicates().merge(
+        realized[label_keys + ["realized_correlation"]],
+        on=label_keys, how="left", validate="one_to_one",
+    )
     metadata = {
         "data_kind": "provided",
         "forecast_kind": description.get("forecast_kind", "supplied_corrlib"),
@@ -328,6 +335,17 @@ def load_corrlib_run(
         ),
         "eligibility_supplied": eligibility is not None,
         "market_return_input_units": market_units,
+        "label_coverage": {
+            "n_forecast_pairs": len(retained_labels),
+            "n_labelled_pairs": int(retained_labels.realized_correlation.notna().sum()),
+            "n_missing_labels": int(retained_labels.realized_correlation.isna().sum()),
+            "by_target_month": [
+                {"target_month": str(month), "n_forecast_pairs": len(group),
+                 "n_labelled_pairs": int(group.realized_correlation.notna().sum()),
+                 "n_missing_labels": int(group.realized_correlation.isna().sum())}
+                for month, group in retained_labels.groupby("target_month", sort=True)
+            ],
+        },
         "oracle_variances": "Subsequent daily close-return sample variances; not intraday realized variances",
         "input_warning": "Realized-target/feature filtering upstream may omit origin-eligible pairs. Full PIT eligibility and delisting settlement require validation.",
         "source_sha256": {

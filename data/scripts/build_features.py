@@ -14,6 +14,7 @@ Outputs under data/features/ (gitignored, WRDS licence):
     daily/YYYY-MM.npz           daily returns + kept mask per month (internal, saf.realized)
     chars_YYYY-MM.parquet       stock-month characteristics at tau (saf.characteristics)
     pairs_YYYY-MM.parquet       pair-month features + target + weights (saf.pairs)
+    origin_universe_YYYY-MM.parquet independent month-end membership/caps, including start - 1
     folds.csv                   rolling train / validation / test years (saf.folds)
     build_log.csv               per-month timings and counts (read by check_features.py)
 
@@ -37,7 +38,13 @@ from saf.daily_store import DailyStore
 from saf.folds import make_folds
 from saf.grid import nyse_sessions
 from saf.links import ccm_gvkey_at, gics_sector_at, members_at
-from saf.pairs import EXP, TARGET, frc_features, load_window, pair_table, realized_features, \
+from saf.model_inputs import (
+    ORIGIN_COVERAGE_CONTRACT,
+    origin_universe,
+    validate_daily_block,
+    write_origin_feature_completion,
+)
+from saf.pairs import EXP, FEATURES, TARGET, frc_features, load_window, pair_table, realized_features, \
     sector_features, target_matrix
 from saf.realized import EXP_WINDOW, DailyBlock, Window, block_path, build_blocks
 from saf.universe import load_segments
@@ -63,7 +70,7 @@ class BlockCache:
         for m in months:
             if m not in self.blocks:
                 p = block_path(self.dir, m)
-                self.blocks[m] = DailyBlock.load(p) if p.exists() else None
+                self.blocks[m] = validate_daily_block(DailyBlock.load(p), m) if p.exists() else None
             if self.blocks[m] is not None:
                 out.append(self.blocks[m])
         return out
@@ -72,11 +79,12 @@ class BlockCache:
 class ReturnSource:
     """Realized windows from the 15-min returns (daily blocks built from the adjusted TAQ panel)."""
 
-    def __init__(self, taq_dir, daily_dir, months):
+    def __init__(self, taq_dir, daily_dir, months, overwrite=False):
         t0 = time.time()
         all_months = [str(m) for m in pd.period_range(months[0] - HISTORY_MONTHS, months[-1] + 1, freq="M")]
-        done = build_blocks(taq_dir, daily_dir, all_months)
+        done = build_blocks(taq_dir, daily_dir, all_months, overwrite=overwrite)
         log.info("daily blocks: %d built (%.0f s)", len(done), time.time() - t0)
+        self.daily_dir = Path(daily_dir)
         self.cache = BlockCache(daily_dir)
 
     def history(self, m, permnos, tau):
@@ -85,10 +93,16 @@ class ReturnSource:
         return load_window(self.cache.get(hist), permnos, tau)
 
     def next_month(self, m, permnos):
-        """Window of every session of month m + 1, or None without data."""
-        hist = [str(x) for x in pd.period_range(m - HISTORY_MONTHS + 1, m + 1, freq="M")]
-        nxt = [b for b in self.cache.get(hist)[-1:] if str(pd.Timestamp(b.dates[0]).to_period("M")) == str(m + 1)]
-        return Window.from_blocks(nxt, permnos) if nxt else None
+        """(window of every session of month m + 1, or None, and the target block's status). A future
+        block that fails validation gives no labels; it never changes which pairs are kept."""
+        path = block_path(self.daily_dir, str(m + 1))
+        if not path.exists():
+            return None, "missing_future_block"
+        try:
+            block = validate_daily_block(DailyBlock.load(path), str(m + 1))
+        except ValueError:
+            return None, "invalid_future_container_labels_unavailable"
+        return Window.from_blocks([block], permnos), "full_calendar_container"
 
 
 class StoreSource:
@@ -103,9 +117,10 @@ class StoreSource:
         return self.store.window(permnos, end=tau, n_days=EXP_WINDOW)
 
     def next_month(self, m, permnos):
+        """As ReturnSource.next_month, from the store's days of month m + 1."""
         nxt = m + 1
         w = self.store.window(permnos, nxt.start_time, nxt.end_time)
-        return w if len(w.dates) else None
+        return (w, "daily_store") if len(w.dates) else (None, "missing_future_store_days")
 
 
 def month_end(month):
@@ -148,11 +163,14 @@ def main():
                    help="denoised daily store (artifacts/<run>/daily); default: the 15-min returns")
     a.add_argument("--out", default=None,
                    help="default data/features, or data/features_denoised/<run> with --daily-store")
+    a.add_argument("--overwrite-daily", action="store_true", help="rebuild cached daily blocks from adjusted TAQ")
     a.add_argument("--first-test-year", type=int, default=2015)
     args = a.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     warnings.simplefilter("ignore", RuntimeWarning)      # all-NaN slices in sector means / medians
     out = Path(args.out or default_out(args.daily_store))
+    if out.exists() and any(out.iterdir()):
+        raise SystemExit(f"{out} is not empty; choose a new feature directory rather than mixing old/partial builds.")
     out.mkdir(parents=True, exist_ok=True)
     months = pd.period_range(args.start, args.end, freq="M")
     t0 = time.time()
@@ -160,7 +178,7 @@ def main():
         source = StoreSource(args.daily_store)
         write_source(out, args.daily_store, source.store.meta)
     else:
-        source = ReturnSource(args.taq_dir, out / "daily", months)
+        source = ReturnSource(args.taq_dir, out / "daily", months, overwrite=args.overwrite_daily)
 
     seg = load_segments(DATA / "universe/sp500_pit_identifiers_segments.csv")
     fallback = seg.dropna(subset=["gvkey"]).drop_duplicates("permno", keep="last") \
@@ -168,11 +186,22 @@ def main():
     fallback.index = fallback.index.astype("int64")
     t1 = time.time()
     inputs = load_inputs(DATA, seg["permno"].astype("int64").unique())
-    taus = pd.DatetimeIndex([month_end(m)[0] for m in months])
+    # HMM session month t uses membership/caps known at the end of t-1. Build the independent
+    # first preceding snapshot too; never recover it from pair rows or from t's later membership.
+    universe_months = pd.period_range(months[0] - 1, months[-1], freq="M")
+    taus = pd.DatetimeIndex([month_end(m)[0] for m in universe_months])
     builder = CharacteristicsBuilder(inputs, taus)
     hgic = pd.read_parquet(DATA / "compustat/comp_co_hgic.parquet")
     t_setup = time.time() - t1
     log.info("characteristics inputs ready (%.0f s)", t_setup)
+
+    prev = universe_months[0]
+    tau = month_end(prev)[0]
+    permnos = members_at(seg, tau)
+    gv = ccm_gvkey_at(inputs["ccm"], permnos, tau, fallback)
+    raw = builder.at(tau, gv)
+    origin_universe(prev, permnos, raw["mcap"].to_numpy()).to_parquet(
+        out / f"origin_universe_{prev}.parquet", index=False, compression="zstd")
 
     stats = []
     for m in months:
@@ -185,6 +214,8 @@ def main():
         raw = builder.at(tau, gv)
         chars = chars_table(raw, sectors)
         chars.to_parquet(out / f"chars_{m}.parquet", index=False, compression="zstd")
+        origin_universe(m, permnos, raw["mcap"].to_numpy()).to_parquet(
+            out / f"origin_universe_{m}.parquet", index=False, compression="zstd")
         tm["t_chars"] = time.time() - t
 
         t = time.time()
@@ -199,13 +230,19 @@ def main():
         tm["t_frc_sector"] = time.time() - t
 
         t = time.time()
-        nxt = source.next_month(m, permnos)
+        nxt, target_status = source.next_month(m, permnos)
         feats[TARGET] = target_matrix(nxt) if nxt is not None else np.full((len(permnos),) * 2, np.nan)
         df = pair_table(m, permnos, feats, sectors.to_numpy(), raw["mcap"].to_numpy(),
                         win.kept_days(), n_month)
         df.to_parquet(out / f"pairs_{m}.parquet", index=False, compression="zstd")
         tm["t_target_write"] = time.time() - t
-        tm.update(n_members=len(permnos), n_pairs=len(df), n_sector0=int((sectors == 0).sum()),
+        n_labeled = int(np.isfinite(df[TARGET]).sum())
+        tm.update(n_members=len(permnos), n_pairs=len(df), n_pairs_labeled=n_labeled,
+                  n_pairs_unlabeled=len(df) - n_labeled,
+                  target_block_status=target_status,
+                  n_pairs_finite_origin_features=int(np.isfinite(df[FEATURES]).all(axis=1).sum()),
+                  coverage_contract=ORIGIN_COVERAGE_CONTRACT,
+                  target_used_for_row_selection=False, n_sector0=int((sectors == 0).sum()),
                   n_gvkey_missing=int(gv.isna().sum()), window_days=len(win.dates),
                   **{f"frc_filled_{h}": v for h, v in filled.items()},
                   rss_gb=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1e9)
@@ -222,6 +259,8 @@ def main():
     st.to_csv(old, index=False)
     last = max(str(months[-1]), *[p.stem[6:] for p in out.glob("pairs_*.parquet")])
     make_folds(last, args.first_test_year).to_csv(out / "folds.csv", index=False)
+    write_origin_feature_completion(out, months, builder="denoised_daily_store_and_wrds_characteristics"
+                                    if args.daily_store else "adjusted_taq_and_wrds_characteristics")
     log.info("done in %.0f s, peak RSS %.1f GB", time.time() - t0,
              resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1e9)
 

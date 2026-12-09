@@ -243,6 +243,31 @@ def test_observed_target_range_is_validated_without_mutating_state():
     assert instance.last_observed_target_month == pd.Period("2020-01")
 
 
+def test_nullable_past_labels_use_only_known_pairs_and_advance_empty_month():
+    instance = IntradayPersistenceBenchmark()
+    previous = _frame()
+    previous["target"] = pd.Series([pd.NA, 0.34, -0.21], dtype="Float64")
+    instance.observe(previous)
+    assert instance.observed_pair_count == 2
+    current = _frame("2020-02")
+    result = instance.forecast(current, ["11", "22", "33"], _fallback(3))
+    assert result.frame[MODEL_NAME].iloc[0] == _fallback(3)[0, 1]
+    np.testing.assert_array_equal(result.frame[MODEL_NAME].iloc[1:], [0.34, -0.21])
+    assert result.diagnostics["prior_archive_pairs"] == 3
+    assert result.diagnostics["prior_labelled_pairs"] == 2
+    assert result.diagnostics["prior_missing_labels"] == 1
+    # No old labels survive an entirely unlabelled immediately prior month.
+    instance.observe(current.assign(target=np.nan))
+    assert instance.last_observed_target_month == pd.Period("2020-02")
+    assert instance.observed_pair_count == 0
+    future = instance.forecast(_frame("2020-03"), ["11", "22", "33"], _fallback(3))
+    np.testing.assert_array_equal(future.correlation, _fallback(3))
+    assert future.diagnostics["prior_missing_labels"] == 3
+    assert future.diagnostics["observed_pair_lw_fallbacks"] == 3
+    assert future.diagnostics["prior_month_recorded"] is True
+    assert future.diagnostics["history_available"] is False
+
+
 def test_500_stock_changing_universe_preserves_all_names_and_exact_fallback_counts():
     old = np.arange(10001, 10501)
     current_names = np.r_[old[:-1], 10501]

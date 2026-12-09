@@ -22,6 +22,7 @@ from saf.evaluation.corrlib import (
     read_market_returns,
 )
 from saf.evaluation.demo import read_spy_prices_compatible
+from saf.evaluation.labels import nullable_correlation_labels
 from saf.evaluation.suite import EvaluationConfig, run_evaluation
 
 
@@ -29,22 +30,24 @@ def add_persistence_benchmark(frame: pd.DataFrame) -> pd.DataFrame:
     """Add prior-calendar-month targets as forecasts; discard only the first month.
 
     Input is a native wide archive with month, target_month, i, j, target and
-    corrlib. Stored corrlib forecasts/targets are preserved. Missing intermediate
-    observations raise: a row shift must never bridge a missing calendar month.
+    corrlib. Current unknown future targets are retained and never select rows.
+    Missing exact prior labels raise in this legacy helper, which has no causal
+    LW fallback; a row shift must never bridge a missing calendar month.
     """
     required = {"month", "target_month", "i", "j", "target", "corrlib"}
     if not required <= set(frame) or frame.empty or "persistence" in frame:
         raise ValueError("Need nonempty native corrlib records without a persistence column.")
     result = frame.copy()
-    if result[list(required)].isna().any().any():
-        raise ValueError("Forecast dates, IDs, targets and forecasts must be observed.")
+    if result[list(required - {"target"})].isna().any().any():
+        raise ValueError("Forecast dates, IDs and forecasts must be observed.")
     target_month = pd.PeriodIndex(pd.to_datetime(result.target_month), freq="M")
     origin_month = pd.PeriodIndex(pd.to_datetime(result.month), freq="M")
     if not (origin_month + 1 == target_month).all():
         raise ValueError("Each forecast must target the calendar month after its origin.")
     if (result.i >= result.j).any():
         raise ValueError("Use one canonical i < j row per stock pair.")
-    values = result[["target", "corrlib"]].to_numpy(dtype=float)
+    nullable_correlation_labels(result.target)
+    values = result[["corrlib"]].to_numpy(dtype=float)
     if not np.isfinite(values).all() or (np.abs(values) > 1).any():
         raise ValueError("Correlations must be finite and between -1 and 1.")
     result["_target_period"] = target_month

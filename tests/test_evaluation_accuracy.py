@@ -4,6 +4,7 @@ import numpy as np
 import pandas as pd
 
 from saf.evaluation.accuracy import (
+    accuracy_bootstrap_with_availability,
     block_bootstrap_comparison,
     compare_correlation_forecasts,
     make_demo_forecasts,
@@ -86,6 +87,49 @@ class AccuracyTests(unittest.TestCase):
         self.assertAlmostEqual(result.mean_mse_difference, -0.25)
         self.assertAlmostEqual(result.ci_95_low, -0.25)
         self.assertAlmostEqual(result.ci_95_high, -0.25)
+
+    def test_nullable_months_do_not_compress_the_inference_calendar(self):
+        realized = self.realized.copy()
+        realized.loc[realized.target_month == "2020-03", "realized_correlation"] = np.nan
+        evaluated, monthly, metrics, _ = compare_correlation_forecasts(self.forecasts, realized)
+        self.assertEqual(len(evaluated), len(self.forecasts))
+        self.assertEqual(set(metrics.n_months), {1})
+        inference = accuracy_bootstrap_with_availability(monthly, block_length=1, repetitions=100)
+        self.assertTrue(inference["loss_difference_intervals"].empty)
+        row = inference["accuracy_inference_availability"].iloc[0]
+        self.assertEqual(row.status, "unavailable_missing_label_months")
+        self.assertEqual(row.unscored_months, "2020-03")
+        self.assertEqual(row.calendar_months_dropped, 0)
+        with self.assertRaisesRegex(ValueError, "complete matched monthly scores"):
+            block_bootstrap_comparison(monthly, block_length=1, repetitions=100)
+
+    def test_available_bootstrap_keeps_original_complete_label_numbers(self):
+        monthly = compare_correlation_forecasts(self.forecasts, self.realized)[1]
+        old = block_bootstrap_comparison(monthly, block_length=1, repetitions=100)
+        new = accuracy_bootstrap_with_availability(monthly, block_length=1, repetitions=100)
+        pd.testing.assert_frame_equal(new["loss_difference_intervals"], old)
+        self.assertEqual(new["accuracy_inference_availability"].iloc[0].status, "available")
+
+    def test_partial_model_score_availability_is_an_error(self):
+        monthly = compare_correlation_forecasts(self.forecasts, self.realized)[1]
+        monthly.loc[0, "mse"] = np.nan
+        with self.assertRaisesRegex(ValueError, "same monthly label availability"):
+            accuracy_bootstrap_with_availability(monthly, block_length=1, repetitions=100)
+
+    def test_interior_unlabelled_month_is_not_resampled_as_adjacent_history(self):
+        months = pd.period_range("2020-01", periods=24, freq="M")
+        monthly = pd.DataFrame({
+            "target_month": list(months) * 2,
+            "model": ["historical"] * 24 + ["demo"] * 24,
+            "mse": [0.5] * 24 + [0.25] * 24,
+        })
+        monthly.loc[monthly.target_month == pd.Period("2020-09"), "mse"] = np.nan
+        result = accuracy_bootstrap_with_availability(monthly, block_length=6, repetitions=100)
+        self.assertTrue(result["loss_difference_intervals"].empty)
+        row = result["accuracy_inference_availability"].iloc[0]
+        self.assertEqual(row.n_forecast_months, 24)
+        self.assertEqual(row.n_scored_months, 23)
+        self.assertEqual(row.unscored_months, "2020-09")
 
 
 class SimulationTimingTests(unittest.TestCase):

@@ -206,7 +206,8 @@ class RollingRunner:
         if external is not None:
             preds = preds.join(external, how="left")
         y = p.y.reindex(preds.index)
-        keep = y.notna()
+        keep = np.isfinite(y)
+        n_forecast, n_unlabeled = len(preds), int((~keep).sum())
         preds, y = preds[keep], y[keep]
         caps = p.caps.reindex(preds.index) if p.caps is not None else None
         vw = value_weights(caps) if caps is not None else None
@@ -222,17 +223,18 @@ class RollingRunner:
             return {"R2_EW_LW": relative_r2(preds[c][m], preds["LW"][m], y[m]),
                     "R2_VW_LW": relative_r2(preds[c][m], preds["LW"][m], y[m], vw[m]) if vw is not None else np.nan}
         if has_lw:
-            r2.append({"model": "HAR", "period": "full", **vs_lw("HAR")})
+            r2.append({"model": "HAR", "period": "full", "T": len(loss["HAR"]) if len(y) else 0, **vs_lw("HAR")})
         for c in preds.columns:
             if c == "HAR":
                 continue
             row = {"model": c, "period": "full", "R2_EW": relative_r2(preds[c], preds["HAR"], y),
                    "R2_VW": relative_r2(preds[c], preds["HAR"], y, vw) if vw is not None else np.nan,
                    **vs_lw(c)}
-            dm = diebold_mariano(loss[c], loss["HAR"])
+            dm = diebold_mariano(loss[c], loss["HAR"]) if len(y) else None
             ew = cross_stock_dm(preds[c], preds["HAR"], y)
             vwd = cross_stock_dm(preds[c], preds["HAR"], y, vw) if vw is not None else np.nan
-            row.update({"DM_stat": dm.stat, "DM_p": dm.p_value, "T": dm.T,
+            row.update({"DM_stat": dm.stat if dm else np.nan, "DM_p": dm.p_value if dm else np.nan,
+                        "T": dm.T if dm else 0,
                         "BLT_DM_EW": ew, "BLT_DM_EW_p": float(stats.norm.sf(ew)) if np.isfinite(ew) else np.nan,
                         "BLT_DM_VW": vwd, "BLT_DM_VW_p": float(stats.norm.sf(vwd)) if np.isfinite(vwd) else np.nan,
                         "n_windows": int(sum(c == "corrlib" or c not in FAMILIES or c in r.family_preds
@@ -281,6 +283,9 @@ class RollingRunner:
             "monthly_loss": pd.DataFrame(loss).rename_axis("t").reset_index(),
             "regime_path": self.regime_path(),
             "n_test_months": int(len(loss["HAR"])),
+            "n_test_forecast_rows": n_forecast,
+            "n_test_scored_rows": len(y),
+            "n_test_unlabeled_rows": n_unlabeled,
         }
         return self.report_
 
@@ -319,8 +324,11 @@ class RollingRunner:
             notes.append(f"dropped windows {dropped}: out-of-sample metrics cover the usable test months only")
         if self.refit:
             notes.append("refit_on_train_plus_val=True: legs refitted on train + validation (HMM not)")
-        n_nan = self.panel.meta.get("n_test_rows_nan_target", 0) if hasattr(self.panel, "meta") else 0
-        notes.append(f"test rows dropped for a NaN target: {n_nan}")
+        if self.results:
+            idx = pd.concat([r.test_pred for r in self.results]).index
+            n_nan = int((~np.isfinite(self.panel.y.reindex(idx))).sum())
+            notes.append(f"test forecasts retained with unknown targets: {n_nan}; "
+                         "excluded only from realized-label scoring")
         return notes
 
     def selection_table(self) -> pd.DataFrame:
@@ -384,7 +392,10 @@ class RollingRunner:
             if big:
                 b, s = pd.concat(big), pd.concat(small)
                 yy = y.reindex(b.index)
-                p_test = clark_west(monthly_loss(s, yy), monthly_loss(b, yy), s, b).p_value
+                keep = np.isfinite(yy) & np.isfinite(b) & np.isfinite(s)
+                if keep.any():
+                    b, s, yy = b[keep], s[keep], yy[keep]
+                    p_test = clark_west(monthly_loss(s, yy), monthly_loss(b, yy), s, b).p_value
             pooled.append({"window": "pooled", "component": comp, "best_on": d["best_on"].mean(),
                            "best_off": d["best_off"].mean(), "diff": d["diff"].mean(),
                            "cw_p_value": p_test, "kept": d["kept"].mean()})

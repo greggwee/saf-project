@@ -88,6 +88,21 @@ def test_missing_previous_pair_never_bridges_a_gap(shared_files):
         add_persistence_benchmark(frame.loc[~missing])
 
 
+def test_unknown_current_target_never_changes_same_month_persistence(shared_files):
+    frame = _native(shared_files)
+    baseline = add_persistence_benchmark(frame)
+    last = frame.target_month.max()
+    frame.loc[frame.target_month == last, "target"] = np.nan
+    result = add_persistence_benchmark(frame)
+    pd.testing.assert_frame_equal(result.drop(columns="target"), baseline.drop(columns="target"))
+    assert result.loc[result.target_month == last, "target"].isna().all()
+    # A missing PAST label cannot become a finite persistence forecast without
+    # an explicitly supplied fallback; never drop the current eligible row.
+    frame.loc[frame.target_month == frame.target_month.min(), "target"] = np.nan
+    with pytest.raises(ValueError, match="previous-calendar-month"):
+        add_persistence_benchmark(frame)
+
+
 def test_origin_and_target_timing_is_enforced(shared_files):
     frame = _native(shared_files)
     frame["month"] = frame.target_month

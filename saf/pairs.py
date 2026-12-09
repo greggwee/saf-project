@@ -10,7 +10,8 @@ Section 3 and appendix A):
 - ExpScRC_h, ExpScRCneg_h: mean of the Exp feature over the pairs of the same GICS sector, 0
   across sectors or when a sector is unknown;
 - FRC_d, FRC_w, FRC_m: factor-driven correlations (:mod:`saf.factor`);
-- target_RC_next: RC_m of month t+1 for the same pair. Rows without a target are dropped.
+- target_RC_next: nullable RC_m of month t+1 for the same pair. Target availability never
+  determines the origin pair rows or their weights.
 
 Every correlation is clipped to [-1, 1]. Features are raw: no standardisation, no winsorisation.
 """
@@ -18,7 +19,7 @@ import numpy as np
 import pandas as pd
 
 from saf.factor import factor_correlation
-from saf.realized import (EXP_COM, EXP_WINDOW, MIN_DAYS, WEEK_DAYS, Window, exp_weights)
+from saf.realized import EXP_COM, EXP_WINDOW, MIN_DAYS, WEEK_DAYS, Window, exp_weights
 
 HAR = ["RC_d", "RC_w", "RC_m", "RCneg_d", "RCneg_w", "RCneg_m"]
 FRC = ["FRC_d", "FRC_w", "FRC_m"]
@@ -92,17 +93,17 @@ def target_matrix(next_window):
 
 
 def pair_table(month, permnos, mats, sectors, mcap, hist_days, n_days_month):
-    """Long pair table (i < j) of month t for :data:`COLUMNS`, rows with a non-missing target only.
+    """All origin-universe pairs (i < j) of month t for :data:`COLUMNS`.
 
     ``mats``: name -> N x N for FEATURES and TARGET; ``sectors`` (N,) int; ``mcap`` (N,) market cap
     at tau ($ thousands); ``hist_days`` (N,) kept sessions in the 500-session window;
     ``n_days_month``: N x N common kept days in month t. ``w_vw`` = product of the two caps, each
-    capped at the 90th percentile of the month's universe, normalised to sum to 1 over the rows.
+    capped at the 90th percentile of the month's universe, normalised over all origin pairs.
+    Missing future targets remain NaN, including a completely unobserved next month. Missing
+    origin features are retained here and receive a separate model-input eligibility mask later.
     """
     N = len(permnos)
     i, j = np.triu_indices(N, 1)
-    keep = np.isfinite(mats[TARGET][i, j])
-    i, j = i[keep], j[keep]
     mc = np.asarray(mcap, dtype=np.float64)
     cap = np.nanquantile(mc, 0.9) if np.isfinite(mc).any() else np.nan
     mw = np.minimum(mc, cap)
@@ -113,7 +114,8 @@ def pair_table(month, permnos, mats, sectors, mcap, hist_days, n_days_month):
     for name in FEATURES + [TARGET]:
         df[name] = mats[name][i, j].astype(np.float32)
     w = mw[i] * mw[j]
-    df["w_vw"] = w / np.nansum(w)
+    total = np.nansum(w)
+    df["w_vw"] = w / total if total > 0 else np.nan
     df["mcap_i"], df["mcap_j"] = mc[i], mc[j]
     df["hist_days_min"] = np.minimum(hist_days[i], hist_days[j]).astype(np.int16)
     df["n_days_month"] = n_days_month[i, j].astype(np.int16)

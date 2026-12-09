@@ -14,7 +14,7 @@ fit, not a tree.
 
 Layout of the checkpoint folder (one per window):
 
-    meta.json           window and fingerprint of the search space
+    meta.json           window and fingerprint of the search space (and of the inputs, `key`)
     chunk_00000.pkl     {"evaluated": [...], "partitions": {...}, "state": {...}}, written atomically
     chunk_00001.pkl     only what is new since the previous chunk; "state" is cumulative
 
@@ -40,9 +40,10 @@ log = logging.getLogger(__name__)
 STATE = ("leg2_seconds", "per_leaf_seconds", "per_leaf_status", "trees", "thetas_out")
 
 
-def fingerprint(window: int, space) -> str:
-    """Hash of the window number and the search space's settings (its repr)."""
-    return hashlib.sha1(f"{window}|{space!r}".encode()).hexdigest()
+def fingerprint(window: int, space, key: str = "") -> str:
+    """Hash of the window number, the search space's settings (its repr) and an optional `key`
+    (e.g. the model inputs' fingerprint, so a checkpoint from older inputs is never reused)."""
+    return hashlib.sha1(f"{window}|{space!r}|{key}".encode()).hexdigest()
 
 
 class Checkpoint:
@@ -52,10 +53,14 @@ class Checkpoint:
     folder from another space or window is cleared). `add(gs, ev)` records a new evaluation and
     writes a chunk when `every_s` seconds have passed since the last one. `flush(gs)` writes
     whatever is pending. `clear()` deletes the folder once the window's result is saved.
+    `key` enters the fingerprint (e.g. the inputs' fingerprint): a checkpoint written with another
+    key is cleared, like one from another space or window.
     """
 
-    def __init__(self, folder, every_s: float = 300.0, commit: Callable[[], None] | None = None):
+    def __init__(self, folder, every_s: float = 300.0, commit: Callable[[], None] | None = None,
+                 key: str = ""):
         self.folder = Path(folder)
+        self.key = key
         self.every_s = float(every_s)
         self.commit = commit
         self._pending: list = []
@@ -66,7 +71,7 @@ class Checkpoint:
     # ------------------------------------------------------------------ restore
     def restore(self, gs) -> int:
         """Load the chunks into `gs`; returns the number of evaluations restored."""
-        fp = fingerprint(gs.window.window, gs.space)
+        fp = fingerprint(gs.window.window, gs.space, self.key)
         meta = self.folder / "meta.json"
         if meta.exists() and json.loads(meta.read_text()).get("fingerprint") != fp:
             log.warning("window %d: checkpoint in %s is from another search, cleared", gs.window.window, self.folder)

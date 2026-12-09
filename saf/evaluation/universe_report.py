@@ -80,6 +80,40 @@ def _event_count(events: pd.DataFrame, name: str) -> int:
     return int(events["event"].eq(name).sum()) if "event" in events else 0
 
 
+def _gmv_scorecard(scores: pd.DataFrame) -> tuple[pd.DataFrame, list[str]]:
+    """Require causal methods/controls, while hindsight ledgers may be unavailable."""
+    required = [*_MODELS, "equal_weight"]
+    optional = ["oracle_correlation", "oracle_full_cov"]
+    available = set(scores.strategy)
+    if missing := set(required) - available:
+        raise ValueError(f"GMV results are missing required causal strategies: {sorted(missing)}")
+    order = [name for name in [*required, *optional] if name in available]
+    return scores.set_index("strategy").loc[order].reset_index(), [
+        name for name in optional if name not in available
+    ]
+
+
+def _hindsight_description(missing: list[str], availability: pd.DataFrame) -> str:
+    """Describe absent labels explicitly, without fabricating or carrying oracle holdings."""
+    if "oracle_correlation" in missing:
+        count = (int(pd.to_numeric(availability.n_missing_labels).gt(0).sum())
+                 if not availability.empty and "n_missing_labels" in availability else 0)
+        prefix = (f"{count} test month{' has' if count == 1 else 's have'} unknown future labels. "
+                  if count else "A complete realized-target ledger was not exported. ")
+        correlation = ("Correlation oracle unavailable: " + prefix
+                       + "No missing target is filled and no partial oracle holdings are carried. ")
+    else:
+        correlation = ("Correlation oracle: next-month intraday realized correlations, "
+                       "combined with the same past stock volatilities. ")
+    covariance = (
+        "Full covariance oracle unavailable: no complete hindsight covariance ledger was exported. "
+        if "oracle_full_cov" in missing
+        else "Full covariance oracle: next month's annualized daily accounting-return covariance, "
+             "with terminal proceeds earning cash; no ridge. "
+    )
+    return correlation + covariance
+
+
 def build_full_universe_report(input_dir: Path, output_path: Path) -> None:
     """Build eight letter-size pages from ``run_full_universe`` output files.
 
@@ -114,6 +148,8 @@ def build_full_universe_report(input_dir: Path, output_path: Path) -> None:
     predictions = read("premium_predictions")
     market_scores, market_daily = read("market_summary"), read("market_daily")
     gmv_scores, gmv_daily = read("gmv_summary"), read("gmv_daily")
+    oracle_path = input_dir / "oracle_correlation_availability.csv"
+    oracle_availability = pd.read_csv(oracle_path) if oracle_path.exists() else pd.DataFrame()
     coverage, risks = read("universe_coverage"), read("risk_input_diagnostics")
     covariance, certificates = (
         read("covariance_diagnostics"),
@@ -449,8 +485,7 @@ def build_full_universe_report(input_dir: Path, output_path: Path) -> None:
         "4 / Minimum variance portfolios",
         "No stock-return or momentum signal: minimize predicted portfolio variance using each month's complete archived security universe.",
     )
-    order = _MODELS + ["equal_weight", "oracle_correlation", "oracle_full_cov"]
-    gmv_scores = gmv_scores.set_index("strategy").loc[order].reset_index()
+    gmv_scores, missing_oracles = _gmv_scorecard(gmv_scores)
     y = _performance_table(c, gmv_scores, y) - 12
     y = (
         paragraph(
@@ -474,12 +509,11 @@ def build_full_universe_report(input_dir: Path, output_path: Path) -> None:
     )
     y = callout(
         c,
-        "* Hindsight oracles are diagnostic only",
-        "Correlation oracle: next-month intraday realized correlations, combined with the same past stock volatilities. "
-        "Full covariance oracle: next month's annualized daily accounting-return covariance, with terminal proceeds earning cash; no ridge. "
-        "Roughly 20 sessions for about 500 stocks makes that covariance singular and permits sample overfitting. "
-        "Neither oracle is tradable or an upper bound on Sharpe/returns; the intraday correlation oracle is not perfect daily-risk information. "
-        "Both retain the common constraints and trading costs.",
+        "* Hindsight diagnostics; unavailable targets stay missing",
+        _hindsight_description(missing_oracles, oracle_availability)
+        + "One month of sessions can make the future sample covariance singular and permit overfitting. "
+        "Hindsight portfolios are not tradable or upper bounds on Sharpe/returns; intraday correlation is not perfect daily-risk information. "
+        "Displayed diagnostics retain the common constraints and trading costs.",
         y,
     )
     finish(y, 5)

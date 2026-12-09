@@ -14,6 +14,12 @@ from saf.evaluation.universe_statistics import (
 MODELS = ["corrlib", "historical"]
 
 
+@pytest.mark.parametrize("name", ["target", "has_target", "window"])
+def test_future_label_metadata_is_never_a_forecast_model(name):
+    with pytest.raises(ValueError, match="metadata"):
+        NativeStatisticsAccumulator(["corrlib", name], "corrlib")
+
+
 def native_month(target="2020-02"):
     month = pd.Period(target, freq="M")
     return pd.DataFrame(
@@ -149,6 +155,67 @@ def test_realized_future_targets_never_enter_erp_predictors():
     assert not before["model_metrics"].mse.equals(after["model_metrics"].mse)
 
 
+def test_nullable_labels_score_matched_pairs_without_selecting_erp_forecasts():
+    frame = native_month()
+    complete = summarize_native_month(frame, MODELS, "historical")
+    frame["target"] = pd.Series([pd.NA, 0.2, 0.3], dtype="Float64")
+    masked = summarize_native_month(frame, MODELS, "historical")
+    pd.testing.assert_frame_equal(complete["premium_predictors"], masked["premium_predictors"])
+    metrics = masked["model_metrics"].set_index("model")
+    assert set(metrics.n_pairs) == {2}
+    assert metrics.loc["historical", "mse"] == pytest.approx((0.2**2 + 0.1**2) / 2)
+    assert metrics.loc["historical", "forecast_average"] == pytest.approx(0.2)
+    row = masked["label_coverage"].iloc[0]
+    assert (row.n_assets, row.n_forecast_pairs, row.n_labelled_pairs, row.n_missing_labels) == (3, 3, 2, 1)
+    assert row.scoring_available
+
+
+def test_all_unlabelled_months_and_permanently_unlabelled_pairs_are_explicit():
+    first = native_month()
+    first.loc[0, "target"] = np.nan
+    future = native_month("2020-03").assign(target=np.nan)
+    accumulator = NativeStatisticsAccumulator(MODELS, "historical")
+    accumulator.update(first)
+    accumulator.update(future)
+    tables = accumulator.finalize()
+    assert len(tables["premium_predictors"]) == 2
+    assert set(tables["premium_predictors"].n_pairs) == {3}
+    future_scores = tables["monthly_accuracy"].loc[
+        tables["monthly_accuracy"].target_month == pd.Period("2020-03")
+    ]
+    assert set(future_scores.n_pairs) == {0}
+    assert future_scores[["mse", "mae", "rmse", "bias", "forecast_average", "realized_average"]].isna().all().all()
+    assert set(tables["accuracy_summary"].n_months) == {1}
+    assert set(tables["accuracy_summary"].n_unique_pairs) == {2}
+    assert set(tables["accuracy_summary"].n_pair_months) == {2}
+    orphan = tables["pair_accuracy"].query("stock_i == '11' and stock_j == '22'")
+    assert set(orphan.n_months) == {0}
+    assert orphan[["mse", "mae", "bias", "rmse"]].isna().all().all()
+    assert len(tables["missing_label_pairs"]) == 4
+    assert tables["pair_label_coverage"].n_missing_labels.sum() == 4
+    assert set(tables["calibration_bins"].groupby("model").n_pair_months.sum()) == {2}
+    forecasts, realized, _ = reference_inputs([first, future])
+    evaluated, monthly, summary, pairs = compare_correlation_forecasts(forecasts, realized, "historical")
+    pd.testing.assert_frame_equal(tables["monthly_accuracy"].drop(columns="asof_month"), monthly)
+    pd.testing.assert_frame_equal(tables["accuracy_summary"], summary)
+    pd.testing.assert_frame_equal(tables["pair_accuracy"], pairs)
+    expected_bins = calibration_bins(evaluated)
+    pd.testing.assert_frame_equal(tables["calibration_bins"].drop(columns="forecast_bin"), expected_bins.drop(columns="forecast_bin"))
+
+
+def test_entire_archive_can_be_unlabelled_without_fake_zero_scores():
+    accumulator = NativeStatisticsAccumulator(MODELS, "historical")
+    accumulator.update(native_month().assign(target=np.nan))
+    tables = accumulator.finalize()
+    assert set(tables["accuracy_summary"].n_months) == {0}
+    assert set(tables["accuracy_summary"].n_pair_months) == {0}
+    assert tables["accuracy_summary"].mse.isna().all()
+    assert tables["calibration_bins"].empty
+    assert len(tables["premium_predictors"]) == 1
+    assert len(tables["pair_accuracy"]) == 6
+    assert tables["label_coverage"].n_missing_labels.sum() == 3
+
+
 @pytest.mark.parametrize(
     ("column", "values", "message"),
     [
@@ -159,7 +226,7 @@ def test_realized_future_targets_never_enter_erp_predictors():
         ("i", [11, 11, 11], "Duplicate unordered"),
         ("i", [11.5, 11, 22], "positive integer"),
         ("j", [0, 33, 33], "positive integer"),
-        ("target", [np.nan, 0.2, 0.3], "finite numbers"),
+        ("target", [1.01, 0.2, 0.3], "between -1 and 1"),
         ("target", [0.1, np.inf, 0.3], "finite numbers"),
         ("corrlib", [0.1, 0.2, 1.01], "between -1 and 1"),
         ("historical", [0.1, np.nan, 0.3], "finite numbers"),
@@ -255,3 +322,11 @@ def test_all_500_stocks_are_used_without_survivor_or_pair_subset():
     assert tables["accuracy_summary"].set_index("model").loc[
         "corrlib", "mse"
     ] == pytest.approx(0.04)
+    # The final stock still belongs to the forecast universe when every future
+    # label involving it is unavailable. Its forecasts retain their ERP weight.
+    frame.loc[frame.j == 10499, "target"] = np.nan
+    nullable = summarize_native_month(frame, MODELS, "historical")
+    assert nullable["label_coverage"].iloc[0].n_assets == 500
+    assert nullable["label_coverage"].iloc[0].n_missing_labels == 499
+    assert set(nullable["model_metrics"].n_pairs) == {124750 - 499}
+    pd.testing.assert_frame_equal(nullable["premium_predictors"], tables["premium_predictors"])

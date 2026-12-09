@@ -23,10 +23,11 @@ def write_corrforecast_predictions(out_dir, preds: pd.DataFrame, y: pd.Series, w
     `<out_dir>/forecasts/predictions/year=<Y>/part-<YYYY-MM>.parquet`.
 
     preds: index (t, i, j), one column per model (projected test predictions).
-    y: realized targets on the same index. windows: the windows whose test blocks
+    y: nullable realized targets; forecasts remain present when labels are unknown.
+    windows: the windows whose test blocks
     cover the rows (each row goes to the window whose test block holds its target month).
     forbidden: folders (e.g. the corrforecast run) that must not contain `out_dir`.
-    Columns: month, target_month, i, j, target, cap_i, cap_j, window, <models>.
+    Columns: month, target_month, i, j, target, has_target, cap_i, cap_j, window, <models>.
     """
     out_dir = Path(out_dir).resolve()
     for f in forbidden or []:
@@ -36,12 +37,15 @@ def write_corrforecast_predictions(out_dir, preds: pd.DataFrame, y: pd.Series, w
     idx = preds.index
     month = pd.DatetimeIndex(idx.get_level_values("t"))
     target_p = pd.PeriodIndex(month, freq="M") + 1
+    target = y.reindex(idx).to_numpy(np.float64)
+    has_target = np.isfinite(target)
     df = pd.DataFrame({
         "month": month.to_numpy(),
         "target_month": target_p.to_timestamp(how="end").normalize().to_numpy(),
         "i": idx.get_level_values("i").to_numpy(np.int32),
         "j": idx.get_level_values("j").to_numpy(np.int32),
-        "target": y.reindex(idx).to_numpy(np.float32),
+        "target": np.where(has_target, target, np.nan).astype(np.float32),
+        "has_target": has_target,
     })
     if caps is not None:
         df["cap_i"] = caps["cap_i"].reindex(idx).to_numpy(np.float64)

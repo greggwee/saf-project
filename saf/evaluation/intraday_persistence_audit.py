@@ -15,6 +15,8 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
+from saf.evaluation.labels import nullable_correlation_labels
+
 MODEL_NAME = "intraday_persistence"
 MODEL_DESCRIPTION = (
     "Previous-month realized intraday correlation with causal LW gap fill"
@@ -141,6 +143,8 @@ class IntradayPersistenceBenchmark:
     def __init__(self):
         self._month: pd.Period | None = None
         self._realized = pd.Series(dtype=float)
+        self._source_pairs = 0
+        self._missing_labels = 0
 
     @property
     def last_observed_target_month(self) -> pd.Period | None:
@@ -193,11 +197,14 @@ class IntradayPersistenceBenchmark:
             "model": MODEL_NAME,
             "description": MODEL_DESCRIPTION,
             "prior_realized_month": self._month,
-            "history_available": self._month is not None,
+            "history_available": self._month is not None and bool(len(self._realized)),
+            "prior_month_recorded": self._month is not None,
             "n_assets": len(assets),
             "n_observed_pairs": len(frame),
             "n_complete_pairs": complete_pairs,
-            "prior_archive_pairs": len(self._realized),
+            "prior_archive_pairs": self._source_pairs,
+            "prior_labelled_pairs": len(self._realized),
+            "prior_missing_labels": self._missing_labels,
             "inherited_observed_pairs": int(known.sum()),
             "observed_pair_lw_fallbacks": missing_prior,
             "absent_current_pair_lw_fallbacks": missing_current,
@@ -213,9 +220,10 @@ class IntradayPersistenceBenchmark:
         """Retrospectively store this target's labels for the next forecast origin.
 
         Only unique increasing target months can be observed. Current label
-        finiteness/range is validated here, never by ``forecast``. Missing source
-        pairs remain absent from the stored history, rather than filled using
-        other labels or daily returns.
+        range is validated here, never by ``forecast``. Missing labels and source
+        pairs remain absent from usable stored history. Even an entirely
+        unlabelled month advances the observation date: the next forecast uses
+        its causal fallback, never an older label presented as current history.
         """
         _, target, pairs = _native_month(frame)
         if "target" not in frame:
@@ -226,8 +234,9 @@ class IntradayPersistenceBenchmark:
             raise ValueError(
                 "Observed target months must be strictly increasing and not repeated."
             )
-        realized = _numbers(frame.target, "target")
-        if (np.abs(realized) > 1).any():
-            raise ValueError("Observed target correlations must be in [-1,1].")
-        self._realized = pd.Series(realized.copy(), index=pairs, copy=True)
+        realized = nullable_correlation_labels(frame.target)
+        known = np.isfinite(realized)
+        self._realized = pd.Series(realized[known].copy(), index=pairs[known], copy=True)
+        self._source_pairs = len(pairs)
+        self._missing_labels = int((~known).sum())
         self._month = target

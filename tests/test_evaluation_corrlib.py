@@ -14,6 +14,11 @@ from saf.evaluation.gmv import build_gmv_targets
 from saf.evaluation.suite import EvaluationConfig, run_evaluation
 
 
+def test_future_availability_flag_cannot_be_selected_as_forecast_model(tmp_path):
+    with pytest.raises(ValueError, match="metadata/targets"):
+        load_corrlib_run(tmp_path, tmp_path, tmp_path, tmp_path, ["corrlib", "has_target"])
+
+
 @pytest.fixture(scope="module")
 def observed():
     inputs = simulate_inputs(n_stocks=5, n_months=72, first_target="2006-01", seed=71)
@@ -109,7 +114,7 @@ def test_native_ids_and_all_four_evaluations(native, observed, tmp_path):
     assert set(tables["market_summary"].n_months) == {36}
     assert set(tables["gmv_summary"].n_months) == {36}
     assert set(tables["premium_scores"].predictor) == {"HAR_ew", "corrlib_ew"}
-    assert len(list((tmp_path / "evaluation").glob("*.csv"))) == 17
+    assert len(list((tmp_path / "evaluation").glob("*.csv"))) == 20
 
 
 def test_subset_and_month_filters_keep_direct_ids(native):
@@ -121,6 +126,34 @@ def test_subset_and_month_filters_keep_direct_ids(native):
     assert len(result.forecasts) == 12 * 3 * 2
     assert result.forecasts.target_month.min() == pd.Period("2008-01", "M")
     assert result.forecasts.target_month.max() == pd.Period("2008-12", "M")
+
+
+def test_nullable_archive_targets_preserve_long_pipeline_signals_and_portfolios(native, tmp_path):
+    before = load_corrlib_run(**native)
+    for path in prediction_files(native["run_dir"]):
+        frame = pd.read_parquet(path)
+        frame["target"] = pd.Series([pd.NA] * len(frame), dtype="Float64")
+        frame.to_parquet(path, index=False)
+    after = load_corrlib_run(**native)
+    pd.testing.assert_frame_equal(before.forecasts, after.forecasts)
+    pd.testing.assert_frame_equal(before.daily_returns, after.daily_returns)
+    assert len(before.realized) == len(after.realized)
+    assert after.realized.realized_correlation.isna().all()
+    assert after.metadata["label_coverage"]["n_missing_labels"] == len(after.realized)
+    config = EvaluationConfig(
+        first_test_year=2009, min_train_months=24, benchmark="HAR",
+        variance_lookback=60, max_stock_weight=0.5, bootstrap_repetitions=100,
+    )
+    baseline = run_evaluation(before, tmp_path / "before", config)
+    actual = run_evaluation(after, tmp_path / "after", config)
+    for table in ["monthly_dataset", "premium_predictions", "premium_regressions", "market_decisions", "market_daily"]:
+        pd.testing.assert_frame_equal(actual[table], baseline[table], check_exact=True)
+    for table in ["gmv_targets", "gmv_daily", "gmv_summary"]:
+        expected = baseline[table].loc[baseline[table].strategy != "oracle_correlation"].reset_index(drop=True)
+        pd.testing.assert_frame_equal(actual[table], expected, check_exact=True)
+    assert actual["accuracy_summary"].mse.isna().all()
+    assert actual["loss_difference_intervals"].empty
+    assert actual["label_coverage"].n_missing_labels.sum() == len(after.realized.loc[after.realized.target_month.dt.year >= 2009])
 
 
 def test_missing_baseline_fails_with_export_instructions(native):

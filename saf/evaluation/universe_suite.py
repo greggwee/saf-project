@@ -14,7 +14,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from saf.evaluation.accuracy import block_bootstrap_comparison
+from saf.evaluation.accuracy import accuracy_bootstrap_with_availability
 from saf.evaluation.corrlib import prediction_files
 from saf.evaluation.gmv import (
     cash_daily_returns,
@@ -23,6 +23,7 @@ from saf.evaluation.gmv import (
     summarize_portfolios,
 )
 from saf.evaluation.large_portfolio import solve_large_gmv
+from saf.evaluation.labels import nullable_correlation_labels
 from saf.evaluation.premium import (
     expanding_window_predictions,
     paper_style_regressions,
@@ -50,7 +51,11 @@ class FullUniverseConfig:
 
 
 def native_months(root: Path):
-    """Yield native pair frames, chronologically, without a full-archive melt."""
+    """Yield all native forecasts, retaining rows whose future label is unknown.
+
+    A missing forecast remains an error. A missing future outcome is distinct:
+    it cannot define the current universe or remove a valid prediction row.
+    """
     previous = None
     for path in prediction_files(Path(root)):
         chunk = pd.read_parquet(
@@ -67,6 +72,14 @@ def native_months(root: Path):
             ],
         )
         chunk["target_month"] = pd.PeriodIndex(chunk.target_month, freq="M")
+        if chunk.target_month.isna().any():
+            raise ValueError("Archive target months cannot contain missing dates.")
+        chunk["target"] = nullable_correlation_labels(chunk.target)
+        values = pd.to_numeric(chunk.corrlib, errors="raise").to_numpy(
+            dtype=float, na_value=np.nan
+        )
+        if not np.isfinite(values).all() or (np.abs(values) > 1).any():
+            raise ValueError("corrlib forecasts must be finite correlations in [-1,1]; missing forecasts are not missing labels.")
         for month, frame in chunk.groupby("target_month", sort=True):
             if previous is not None and month != previous + 1:
                 raise ValueError(
@@ -232,6 +245,7 @@ def run_full_universe(
     full = NativeStatisticsAccumulator(models, "shrinkage")
     oos = NativeStatisticsAccumulator(models, "shrinkage")
     diagnostics, risks, target_tables, solvers, coverage = [], [], [], [], []
+    oracle_availability = []
     factors = native.monthly_factors.copy()
     factors["target_month"] = pd.PeriodIndex(factors.target_month, freq="M")
     market = factors[["target_month", "mktrf", "rf"]].rename(
@@ -286,10 +300,18 @@ def run_full_universe(
             correlations["corrlib"], _ = archived_matrix(
                 frame, assets, "corrlib", risk.correlations["shrinkage"]
             )
-            oracle_corr, _ = archived_matrix(
-                frame, assets, "target", risk.correlations["shrinkage"]
-            )
-            correlations["oracle_correlation"] = oracle_corr
+            labels_complete = bool(frame.target.notna().all())
+            oracle_availability.append({
+                "target_month": month,
+                "labels_complete": labels_complete,
+                "n_missing_labels": int(frame.target.isna().sum()),
+                "reason": "available" if labels_complete else "unavailable_missing_future_labels",
+            })
+            if labels_complete:
+                oracle_corr, _ = archived_matrix(
+                    frame, assets, "target", risk.correlations["shrinkage"]
+                )
+                correlations["oracle_correlation"] = oracle_corr
             vol_product = np.sqrt(
                 np.outer(risk.annual_variances, risk.annual_variances)
             )
@@ -391,6 +413,16 @@ def run_full_universe(
     )
     timing_daily = simulate_portfolios(decisions, prices, market, config.cost_bps)
     targets = pd.concat(target_tables, ignore_index=True)
+    oracle_availability = pd.DataFrame(oracle_availability)
+    oracle_available = bool(oracle_availability.labels_complete.all())
+    oracle_availability["included_in_ledger"] = oracle_available
+    if not oracle_available:
+        # A partial oracle ledger would silently carry stale holdings over the
+        # unlabelled months. Remove only that hindsight strategy for the whole
+        # comparison; every causal target and return ledger stays unchanged.
+        targets = targets.loc[targets.strategy != "oracle_correlation"].reset_index(drop=True)
+        diagnostics = [x for x in diagnostics if x["model"] != "oracle_correlation"]
+        solvers = [x for x in solvers if x["strategy"] != "oracle_correlation"]
     gmv_daily, execution_events = simulate_universe_portfolios(
         targets, accounting, market, terminal_dates, cost_bps=config.cost_bps
     )
@@ -401,13 +433,18 @@ def run_full_universe(
         "monthly_accuracy": test_tables["monthly_accuracy"],
         "pair_accuracy": test_tables["pair_accuracy"],
         "calibration_bins": test_tables["calibration_bins"],
-        "loss_difference_intervals": block_bootstrap_comparison(
+        **accuracy_bootstrap_with_availability(
             test_tables["monthly_accuracy"],
             "shrinkage",
             12,
             config.bootstrap_repetitions,
             config.seed,
         ),
+        "label_coverage": test_tables["label_coverage"],
+        "label_coverage_all_months": all_tables["label_coverage"],
+        "pair_label_coverage": test_tables["pair_label_coverage"],
+        "missing_label_pairs": all_tables["missing_label_pairs"],
+        "oracle_correlation_availability": oracle_availability,
         "universe_coverage": pd.DataFrame(coverage),
         "risk_input_diagnostics": pd.concat(risks, ignore_index=True),
         "covariance_diagnostics": pd.DataFrame(diagnostics),
@@ -478,10 +515,18 @@ def run_full_universe(
         "execution": "First next-month close; apply existing holding returns before rebalancing; 5 bps per actual dollar bought/sold by default; no final liquidation.",
         "risk_policy": "Common trailing252-session available-observation sample variance; <20 observations uses median adequate origin-universe variance. Standardized missing histories mean-imputed only for PSD risk design, not investment P&L.",
         "benchmark_policy": "Ledoit-Wolf shrinkage to identity on standardized mean-imputed past histories (or an explicitly configured fixed coefficient), and PCA5 plus diagonal residual from the identical design. No baseline/model hyperparameters selected on these outcomes.",
-        "missing_pairs": "Score observed target pairs identically across methods. Only portfolio matrices fill absent forecast/target cells using causal shrinkage; no realized target fabricated.",
+        "missing_pairs": "Score finite known target labels identically across methods. Portfolio matrices fill absent forecast pairs using causal shrinkage; a missing future label never removes its forecast, asset or ERP pair weight. No realized target is fabricated.",
+        "label_coverage": {
+            "n_forecast_pair_months": int(all_tables["label_coverage"].n_forecast_pairs.sum()),
+            "n_labelled_pair_months": int(all_tables["label_coverage"].n_labelled_pairs.sum()),
+            "n_missing_labels": int(all_tables["label_coverage"].n_missing_labels.sum()),
+            "n_entirely_unlabelled_months": int((~all_tables["label_coverage"].scoring_available).sum()),
+            "oracle_correlation_included": oracle_available,
+            "accuracy_inference_status": tables["accuracy_inference_availability"].iloc[0].status,
+        },
         "limitations": [
             "Archive universe and pair availability are accepted conditionally; upstream timing and membership construction are not independently certified point-in-time.",
-            "SVB (11786) and Signature (90090) appear in February 2023 forecasts but are absent from March forecasts before their March failures. Accepting archive availability can understate crisis exposure; this is not an independent PIT S&P 500 replication.",
+            "Forecast-origin membership must be checked against the independent reference. Inspect upstream_universe_audit and universe_selection_exceptions for omissions; archive row availability alone does not certify a PIT S&P 500 replication.",
             "History was previously inspected in smaller-sample research; this run is exploratory, not a fresh holdout.",
             "Intraday realized correlation targets and daily-close benchmark observations differ in sampling frequency.",
             "Shrinkage/PCA are explicit evaluation baselines, not archived HAR/blt_lasso predictions, which were not supplied.",

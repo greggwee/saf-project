@@ -18,12 +18,15 @@ Units: correlations in [-1, 1]; caps are market equity in $ thousands (``mcap``)
 log of the annualised daily realized variance. Dates are NYSE session dates (America/New_York,
 tz-naive).
 """
+import hashlib
 import json
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
 from saf.characteristics import rank_map
+from saf.grid import nyse_sessions, session_grid
 from saf.pairs import FEATURES, TARGET
 from saf.realized import ANNUALIZATION
 
@@ -48,13 +51,156 @@ SPLIT_VARS = (["same_sector", "sector_i", "sector_j", "cap_i", "cap_j", "cap_ran
 WEIGHTS = ["cap_i", "cap_j"]
 MARKET_DAILY = ["rc_ew", "rc_vw", "rc_disp", "rv_ew"]
 FIRST_ORIGIN_MONTH = "2009-12"    # first target month 2010-01: 500-session burn-in from 2008-01
+ORIGIN_COVERAGE_CONTRACT = "origin-universe-v1"
 
 
 def columns_manifest():
     """The ``columns.json`` dict corrlib reads (features, target, split variables, weights)."""
-    return {"schema_version": 1, "features": list(MODEL_FEATURES), "target": MODEL_TARGET,
+    return {"schema_version": 2, "features": list(MODEL_FEATURES), "target": MODEL_TARGET,
             "split_vars": SPLIT_VARS, "weights": WEIGHTS, "market_daily": MARKET_DAILY,
-            "labels": "labels.parquet", "source": "saf.model_inputs from data/features/"}
+            "labels": "labels.parquet", "source": "saf.model_inputs from data/features/",
+            "coverage_contract": ORIGIN_COVERAGE_CONTRACT,
+            "target_policy": "nullable_not_used_for_origin_row_selection",
+            "origin_universe": "origin_universe.parquet",
+            "pair_eligibility": "pair_eligibility/",
+            "label_interval_source": "nyse_exchange_calendar",
+            "market_universe_policy": "previous_month_independent_membership"}
+
+
+def origin_universe(month, permnos, mcap):
+    """Independent origin membership/caps, never inferred from pair features or future labels.
+
+    ``permnos`` are the point-in-time members at the last planned NYSE session of ``month``;
+    ``mcap`` is the same-order origin market equity in $ thousands, nullable. Preserve members
+    without price history/capitalization. The contract records row-selection provenance, not a
+    certification of accounting publication lags or the underlying source data.
+    """
+    month = pd.Period(month, freq="M")
+    ids = np.asarray(permnos, dtype=np.int64)
+    cap = np.asarray(mcap, dtype=np.float64)
+    if ids.ndim != 1 or cap.shape != ids.shape or len(np.unique(ids)) != len(ids):
+        raise ValueError("Origin membership needs unique PERMNOs and same-order market caps.")
+    return pd.DataFrame({"month": month.to_timestamp(how="end").normalize(),
+                         "asof_date": nyse_sessions(str(month)).index[-1],
+                         "permno": ids, "mcap": cap, "origin_member": True,
+                         "coverage_contract": ORIGIN_COVERAGE_CONTRACT}).sort_values("permno").reset_index(drop=True)
+
+
+def validate_origin_universe(universe, month, pairs=None):
+    """Fail closed on legacy/pair-derived universes or incomplete origin pair coverage.
+
+    Validate one origin snapshot and, when given ``pairs``, require exactly its full unordered
+    pair set. This detects target-filtered legacy feature files; future labels are not inspected.
+    Returns a sorted copy. The source snapshot must be rebuilt from independent membership.
+    """
+    required = {"month", "asof_date", "permno", "mcap", "origin_member", "coverage_contract"}
+    if universe is None or not required.issubset(universe.columns):
+        raise ValueError(f"{month}: missing independent origin universe; rebuild features with the origin-safe builder.")
+    u = universe.copy().sort_values("permno").reset_index(drop=True)
+    expected = origin_universe(month, u.permno, u.mcap)
+    if (u.empty or u.permno.duplicated().any()
+            or not u.coverage_contract.eq(ORIGIN_COVERAGE_CONTRACT).all()
+            or not u.origin_member.eq(True).all()
+            or not pd.to_datetime(u.month).eq(expected.month).all()
+            or not pd.to_datetime(u.asof_date).eq(expected.asof_date).all()):
+        raise ValueError(f"{month}: invalid independent origin universe provenance.")
+    if pairs is not None:
+        ids = u.permno.to_numpy(np.int64)
+        i, j = np.triu_indices(len(ids), 1)
+        expected_pairs = pd.MultiIndex.from_arrays([ids[i], ids[j]])
+        actual = pd.MultiIndex.from_frame(pairs[["permno_i", "permno_j"]])
+        if (len(actual) != len(expected_pairs) or actual.has_duplicates
+                or len(actual.difference(expected_pairs)) or len(expected_pairs.difference(actual))):
+            raise ValueError(f"{month}: pair rows are not all origin-member pairs; rebuild target-filtered features.")
+        if not pd.to_datetime(pairs.month).dt.to_period("M").eq(pd.Period(month, freq="M")).all():
+            raise ValueError(f"{month}: pair rows contain another origin month.")
+        cap = u.set_index("permno").mcap
+        for side in ("i", "j"):
+            if not np.allclose(pairs[f"mcap_{side}"], pairs[f"permno_{side}"].map(cap),
+                               rtol=0, atol=0, equal_nan=True):
+                raise ValueError(f"{month}: pair capitalization differs from the independent origin snapshot.")
+    return u
+
+
+def validate_origin_chars(chars, universe, month):
+    """Require characteristics/caps for the full independently declared origin membership.
+
+    Nullable origin values are allowed and eligibility handles them later. Pair-derived or
+    target-filtered characteristic subsets cannot silently define stock ranks or HMM weights.
+    """
+    if chars is None or not {"permno", "mcap"}.issubset(chars.columns):
+        raise ValueError(f"{month}: full origin characteristics are required; rebuild features.")
+    c = chars.sort_values("permno").reset_index(drop=True)
+    if (c.permno.duplicated().any() or not np.array_equal(c.permno.to_numpy(), universe.permno.to_numpy())
+            or not np.allclose(c.mcap, universe.mcap, rtol=0, atol=0, equal_nan=True)):
+        raise ValueError(f"{month}: characteristics/caps disagree with independent origin membership.")
+    return c
+
+
+def file_sha256(path):
+    """Streaming source-file identity for local rebuild/coverage manifests."""
+    digest = hashlib.sha256()
+    with open(path, "rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def origin_feature_code_identity():
+    """Fingerprint local row/feature/calendar producer code and its thin entry points."""
+    package = Path(__file__).resolve().parent
+    root = package.parent
+    files = [package / f"{name}.py" for name in
+             ("grid", "pairs", "realized", "model_inputs", "characteristics", "factor", "links", "universe", "origin_rebuild")]
+    files += [root / "data/scripts" / f"{name}.py" for name in
+              ("build_features", "rebuild_origin_features", "build_model_inputs")]
+    return {str(path.relative_to(root)): file_sha256(path) for path in files}
+
+
+def write_origin_feature_completion(features_dir, months, *, builder):
+    """Complete an origin-feature build last, fingerprinting every pair/char/universe output.
+
+    A partial directory has no completion marker and cannot be turned into model inputs. This
+    marker attests to the row contract and output identity, not source-publication causality.
+    """
+    root = Path(features_dir)
+    months = pd.PeriodIndex(months, freq="M").unique().sort_values()
+    snapshots = sorted(set(months.astype(str)) | {str(months[0] - 1)})
+    files = [root / f"origin_universe_{month}.parquet" for month in snapshots]
+    files += [root / f"{kind}_{month}.parquet" for month in months for kind in ("pairs", "chars")]
+    value = {"coverage_contract": ORIGIN_COVERAGE_CONTRACT, "build_status": "complete",
+             "builder": builder, "origin_months": list(months.astype(str)),
+             "target_used_for_row_selection": False,
+             "output_file_sha256": {p.name: file_sha256(p) for p in files},
+             "code_file_sha256": origin_feature_code_identity(),
+             "scope": "origin row selection only; source publication lags and old forecasts are not certified"}
+    (root / "origin_features_complete.json").write_text(json.dumps(value, indent=2))
+    return value
+
+
+def validate_origin_feature_completion(features_dir, months):
+    """Reject legacy, incomplete or changed feature builds before loading model inputs."""
+    root = Path(features_dir)
+    marker = root / "origin_features_complete.json"
+    if not marker.exists():
+        raise ValueError("Missing completed origin-feature manifest; rebuild legacy/partial features first.")
+    metadata = json.loads(marker.read_text())
+    months = pd.PeriodIndex(months, freq="M").unique().sort_values()
+    if (metadata.get("coverage_contract") != ORIGIN_COVERAGE_CONTRACT
+            or metadata.get("build_status") != "complete"
+            or metadata.get("target_used_for_row_selection") is not False
+            or not set(months.astype(str)).issubset(metadata.get("origin_months", []))):
+        raise ValueError("Feature completion manifest does not cover the requested origin-safe months.")
+    expected = metadata.get("output_file_sha256", {})
+    snapshots = sorted(set(months.astype(str)) | {str(months[0] - 1)})
+    files = [root / f"origin_universe_{month}.parquet" for month in snapshots]
+    files += [root / f"{kind}_{month}.parquet" for month in months for kind in ("pairs", "chars")]
+    for path in files:
+        if not path.exists() or expected.get(path.name) != file_sha256(path):
+            raise ValueError(f"Completed origin-feature hash missing/mismatched: {path.name}; rebuild into a new directory.")
+    if metadata.get("code_file_sha256") != origin_feature_code_identity():
+        raise ValueError("Origin-feature producer code changed after completion; rebuild into a new directory.")
+    return metadata
 
 
 def stock_split_vars(chars):
@@ -126,11 +272,50 @@ def complete_rows(df):
 
     corrlib requires a complete X. Features are NaN when a pair has too few common kept days at a
     horizon (``saf.realized.MIN_DAYS``) or no history at all (new listings): about 0.2% of the
-    2009-2026 rows. Dropping them, as rows without a target already are, removes the same rows
-    from every model. Returns (kept rows, number of rows dropped).
+    historical rows. This eligibility screen uses origin features only: a missing future target
+    never removes a row. Returns (kept rows, number of rows dropped). The model-input builder
+    additionally screens required split variables/caps using :func:`pair_eligibility`.
     """
     ok = np.isfinite(df[list(MODEL_FEATURES)].to_numpy(np.float64)).all(axis=1)
     return df[ok].reset_index(drop=True), int((~ok).sum())
+
+
+def pair_eligibility(df):
+    """Origin-only model eligibility and reasons for every pair, including excluded pairs.
+
+    Require finite model features/split variables and positive origin capitalization. Never
+    inspect ``target``; label availability is reported separately by the builder. This does not
+    invent model forecasts for new listings with insufficient past observations.
+    """
+    out = df[["month", "i", "j"]].copy()
+    feature_ok = np.isfinite(df[list(MODEL_FEATURES)].to_numpy(np.float64)).all(axis=1)
+    split_ok = np.isfinite(df[SPLIT_VARS].to_numpy(np.float64)).all(axis=1)
+    caps_ok = np.isfinite(df[WEIGHTS].to_numpy(np.float64)).all(axis=1) & (df[WEIGHTS] > 0).all(axis=1).to_numpy()
+    out["feature_eligible"] = feature_ok & split_ok & caps_ok
+    reason = np.full(len(df), "", dtype=object)
+    for ok, message in ((feature_ok, "missing_origin_features"), (split_ok, "missing_origin_split_variables"),
+                        (caps_ok, "missing_or_nonpositive_origin_caps")):
+        reason = np.where(ok, reason, np.where(reason == "", message, reason + ";" + message))
+    out["feature_eligibility_reason"] = np.where(out.feature_eligible, "eligible", reason)
+    return out
+
+
+def universe_eligibility(universe, eligibility):
+    """Preserve full independent membership and add origin-only pair coverage per stock.
+
+    ``feature_eligible`` means at least one model-eligible pair, not a complete forecast matrix.
+    Counts/reasons remain explicit for stocks without adequate origin history or caps.
+    """
+    out = universe.copy()
+    n = len(out)
+    good = eligibility.loc[eligibility.feature_eligible]
+    counts = pd.concat([good.i, good.j]).value_counts()
+    out["n_origin_pairs"] = n - 1
+    out["n_feature_eligible_pairs"] = out.permno.map(counts).fillna(0).astype(np.int64)
+    out["feature_eligible"] = out.n_feature_eligible_pairs > 0
+    out["feature_eligibility_reason"] = np.where(out.feature_eligible, "eligible_pairs_available",
+                                               "no_complete_origin_pairs" if n > 1 else "no_origin_pairs")
+    return out
 
 
 def market_day(R, kept, caps=None):
@@ -193,6 +378,47 @@ def label_table(dates):
     out["target_month"] = out["target_month"].dt.to_timestamp(how="end").dt.normalize()
     out["n_days"] = out["n_days"].astype(np.int16)
     return out
+
+
+def calendar_label_table(target_months):
+    """Planned NYSE label intervals even when a target month has no observed future data.
+
+    Months are calendar labels, not an assertion that future returns exist. Purging can use these
+    intervals before outcomes are known; finite-label masks remain a separate training/score rule.
+    """
+    months = pd.PeriodIndex(target_months, freq="M").unique().sort_values()
+    rows = []
+    for month in months:
+        dates = nyse_sessions(str(month)).index
+        if dates.empty:
+            raise ValueError(f"No planned NYSE sessions for target month {month}.")
+        rows.append({"target_month": month.to_timestamp(how="end").normalize(),
+                     "label_start": dates[0], "label_end": dates[-1], "n_days": len(dates)})
+    return pd.DataFrame(rows, columns=["target_month", "label_start", "label_end", "n_days"])
+
+
+def validate_daily_block(block, month):
+    """Reject a truncated/misdated cache while allowing arbitrary stock-level kept-day gaps.
+
+    A full calendar/return-grid container is distinct from observing every stock every day. The
+    latter is not required and never defines origin membership or forecast eligibility from the
+    future. This validates container structure, not completeness of market data or target labels.
+    """
+    sessions = nyse_sessions(str(month))
+    dates = pd.DatetimeIndex(block.dates)
+    expected_counts = np.array([len(session_grid(d, c)) for d, c in sessions.close.items()])
+    n_stocks = len(block.permnos)
+    if (not dates.equals(sessions.index) or block.ptr.shape != (len(sessions) + 1,)
+            or block.ptr[0] != 0 or not np.array_equal(np.diff(block.ptr), expected_counts)
+            or block.R.shape != (int(expected_counts.sum()), n_stocks)
+            or block.kept.shape != (len(sessions), n_stocks)
+            or not np.issubdtype(block.kept.dtype, np.bool_)
+            or not np.issubdtype(block.permnos.dtype, np.integer)
+            or not np.issubdtype(block.ptr.dtype, np.integer)
+            or len(np.unique(block.permnos)) != n_stocks
+            or np.any(np.diff(block.permnos) <= 0) or not np.isfinite(block.R).all()):
+        raise ValueError(f"{month}: daily block does not match its full planned NYSE calendar/return-grid container.")
+    return block
 
 
 def write_manifest(features_dir):
