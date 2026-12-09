@@ -13,7 +13,7 @@ import pandas as pd
 def _keep(*series: pd.Series) -> pd.Series:
     keep = pd.Series(True, index=series[0].index)
     for s in series:
-        keep &= s.notna()
+        keep &= np.isfinite(s.reindex(keep.index).to_numpy(float))
     return keep
 
 
@@ -78,6 +78,11 @@ def cross_stock_dm(pred_a: pd.Series, pred_b: pd.Series, y: pd.Series,
 
     Per-stock averages of pair loss differentials, then a t-statistic across stocks.
     """
+    keep = _keep(pred_a, pred_b, y)
+    pred_a, pred_b, y = pred_a[keep], pred_b[keep], y[keep]
+    if y.empty:
+        return float("nan")
+    weights = weights[keep] if weights is not None else None
     d = ((y - pred_b) ** 2 - (y - pred_a) ** 2).to_numpy(float)
     if weights is not None:
         n_t = pd.Series(1, index=y.index).groupby(level="t").transform("size").to_numpy()

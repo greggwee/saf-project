@@ -1,4 +1,4 @@
-"""Milestone 2: two-state HMM on daily ρ̄, causal filter, month-end states, time clusters."""
+"""Milestone 2: K-state HMM on daily ρ̄ (K = 2 unless a test says otherwise), causal filter, month-end states, time clusters."""
 import logging
 
 import numpy as np
@@ -186,3 +186,32 @@ def test_inner_fold_hmm_ignores_check_days(synth):
         assert r2.params_[k] == pytest.approx(r1.params_[k], rel=1e-9, abs=1e-12)
     ctx = regime_context(p, w, "hmm2")
     assert len(ctx.folds) == 4                       # one HMM refit per inner fold
+
+
+# ------------------------------------------------------------------ K states (K is a hyperparameter)
+def test_k_state_hmm_orders_states_and_labels_months(synth):
+    p, _ = synth
+    w = p.windows[0]
+    r = RegimeModel("hmm3").fit(p.M, *fit_period(w))
+    assert r.n_states == 3 and np.all(np.diff(r.means_) > 0)          # μ_0 < μ_1 < μ_2
+    assert {"mu_2", "sigma_2", "p_22"} <= set(r.params_)
+    tab = r.month_table(p.M, w)
+    assert set(tab["state"]) <= {0, 1, 2}
+    pi = r.filter(p.M, end=w.test[1].end_time)
+    np.testing.assert_allclose(pi.sum(1), 1.0)
+    np.testing.assert_allclose(tab["p_stress"].to_numpy(),            # p_stress = most stressed state
+                               month_states(pi, tab.index.to_numpy())["p_stress"].to_numpy())
+    with pytest.raises(ValueError):
+        RegimeModel("hmm1")
+
+
+def test_k_state_fallback_steps_down_one_state_at_a_time(synth):
+    p, _ = synth
+    w = p.windows[0]
+    ctx = regime_context(p, w, "hmm4")                 # the planted process has two states
+    assert ctx.n_states in (1, 2, 3, 4)
+    if ctx.n_states < 4:
+        assert ctx.fallback.startswith("hmm4 -> hmm3")
+    assert ctx.effective == ("off" if ctx.n_states == 1 else f"hmm{ctx.n_states}")
+    for fc in ctx.folds:                              # inner folds use the same number of states
+        assert fc.clusters.n_states == ctx.n_states

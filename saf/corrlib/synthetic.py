@@ -5,7 +5,8 @@
 - 25 features named as names.ALL_FEATURES, all in (-1, 1), noisy views of a latent pair level
 - Z per features_spec §3.2 (sector, caps, ranks, beta, characteristics)
 - labels y = tanh(theta . [1, x]) + noise, with theta depending on the target month's
-  regime (majority of its days) and, in the calm state, on |size_i - size_j| < 0.5 (`null=True`: one theta)
+  regime (majority of its days) and, in the calm state, on the feature FRC_m >= 0.3 (a split of
+  the feature space, which Leg 2's model tree must find; `null=True`: one theta)
 - windows 48/12/6 months, step 6, label intervals = calendar months of the daily dates
 """
 from __future__ import annotations
@@ -21,8 +22,8 @@ from saf.corrlib.inputs import Panel, RollingConfig, assess_windows, calendar_la
 from saf.corrlib.inputs.windows import LabelIntervals
 from saf.corrlib.names import ALL_FEATURES, SPLIT_CHARACTERISTICS
 
-SPLIT_VAR = "size_absdiff"
-THRESHOLD = 0.5
+SPLIT_VAR = "FRC_m"
+THRESHOLD = 0.3
 ACTIVE = ("RC_d", "RC_w", "RC_m", "ExpRC_m")
 THETAS = {  # intercept + coefficients on ACTIVE
     "calm_lo": (0.05, (0.10, 0.15, 0.60, 0.10)),
@@ -80,7 +81,6 @@ def make_synthetic(n_assets: int = 40, first_target: str = "2010-01", last_targe
     cap_u = rng.uniform(-1, 1, size=n_assets)                   # market cap rank, unrelated to `size`
     same = (sector[I] == sector[J])
     base = 0.15 + 0.25 * same + 0.10 * (size[I] + size[J]) / 2
-    hi = np.abs(size[I] - size[J]) >= THRESHOLD
 
     origins = pd.period_range(ft - 1, lt, freq="M")     # targets ft..lt; origin lt has no target yet
     T = len(origins)
@@ -102,6 +102,7 @@ def make_synthetic(n_assets: int = 40, first_target: str = "2010-01", last_targe
             f[f"ExpScRC_{h}"] = np.tanh(0.8 * z + nz(0.1))
             f[f"ExpScRC_{h}_neg"] = np.tanh(0.8 * z + 0.1 + nz(0.1))
         Xk = np.column_stack([f[c] for c in ALL_FEATURES])
+        hi = f[SPLIT_VAR] >= THRESHOLD
         tgt = o + 1
         if k == T - 1:
             yk = np.full(P, np.nan)

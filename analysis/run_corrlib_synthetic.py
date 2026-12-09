@@ -33,15 +33,15 @@ def example_space(full_size: bool) -> SearchSpace:
         return SearchSpace(regime=("off", "hmm2"),
                            leg1=[("gbt", params(dict(learning_rate=0.1, num_leaves=31, min_child_samples=2000)))],
                            max_leaves=(1, 4), min_leaf_pairs=(5000,), lam_var=(0.0, 1.0), lam=(0.0, 1e-3),
-                           rho=(0.5,), link=("tanh", "identity"), per_leaf=(True, False),
+                           rho=(0.5,), link=("tanh", "identity"), per_leaf=(True, False), psd=(False, True),
                            leg_lam_grid=(0.0, 1e-3, 1e-2), leg_rho_grid=(0.0, 0.5), max_train_pairs=20_000)
-    return SearchSpace(regime=("off", "hmm2"),
+    return SearchSpace(regime=("off", "hmm2", "hmm3"),
                        leg1=[("gbt", params(dict(learning_rate=0.1, num_leaves=15, min_child_samples=500))),
                              ("rf", params(dict(min_samples_leaf=200, max_features=0.3)))],
                        max_leaves=(1, 2, 4), min_leaf_pairs=(50,), lam_var=(0.0, 0.1, 1.0),
                        lam=(0.0, 1e-3, 1e-2), rho=(0.0, 0.5, 1.0), link=("tanh", "identity"),
-                       per_leaf=(True, False), leg_lam_grid=(0.0, 1e-3, 1e-2, 1e-1), leg_rho_grid=(0.0, 0.5, 1.0),
-                       max_configs_per_stage=20, max_train_pairs=None)
+                       per_leaf=(True, False), psd=(False, True), leg_lam_grid=(0.0, 1e-3, 1e-2, 1e-1),
+                       leg_rho_grid=(0.0, 0.5, 1.0), max_configs_per_stage=20, max_train_pairs=None)
 
 
 def main() -> None:

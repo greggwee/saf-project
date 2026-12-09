@@ -24,6 +24,37 @@ Data is never committed (WRDS / Databento licences). The built `features/` folde
 team Drive, so the model stage runs without WRDS access. See [data/README.md](data/README.md) for
 every dataset and how to rebuild it.
 
+## Downstream evaluation stage
+
+The `feature/testing-stage-corrlib` integration adds four evaluations of saved
+corrlib forecasts: correlation accuracy, equity-premium forecasting, SPY/cash
+allocation and long-only global minimum variance portfolios. See
+[the run guide](docs/evaluation.md), [per-section specification](docs/evaluation_handoff.md)
+and [validation record](docs/evaluation_validation.md).
+For the actual eight-stock forecast comparison and remaining HAR handoff, see the
+[shared forecast handoff and actual-model example](docs/shared_run_handoff.md).
+
+`pip install -r requirements-evaluation.txt` installs the evaluation/report tools
+without model-training dependencies. `python -m saf.evaluation.cli --help` shows
+how to connect forecast archives and independent stock/market return files.
+The exporter saves benchmarks alongside the selected model. The shared-run
+example evaluates actual corrlib forecasts against explicit historical persistence.
+The separate price-only example retains labelled placeholder forecasts.
+
+Additional research evaluates maximum diversification, a common momentum signal
+with a tracking-risk limit, and equal-weight volatility targeting. The
+[strategy guide](docs/correlation_strategy_guide.md) specifies inputs, outputs and
+commands; the [frozen protocol](docs/correlation_strategy_research.md) and
+[results](docs/correlation_strategy_results.md) preserve the development search
+and unfavorable comparisons. A separately frozen native-return supplement
+checks source consistency and January-June 2026 without changing the strategy.
+
+A second [robust allocation study](docs/robust_strategy_guide.md) adds effective-
+holding constraints, equal-risk budgeting, equal-weight anchoring, target
+smoothing, EWMA volatility and a Ledoit-Wolf correlation control. It uses one
+continuous ledger and explicitly labels all reused history exploratory. The
+[round-two protocol](docs/robust_strategy_protocol.md) preserves the fixed rules.
+
 ## Setup
 
 ```bash
@@ -58,10 +89,11 @@ make modal-evaluate && make all
 
 | Folder | Contents |
 | --- | --- |
-| `saf/` | the shared library: universe, WRDS, grid, returns, realized measures, features, model inputs, `saf.corrlib` (model stage), report tables |
+| `saf/` | the shared library: universe, WRDS, grid, returns, realized measures, features, model inputs, `saf.corrlib` (model stage), `saf.risk` (simulated alpha and the risk-managed book), report tables |
 | `data/scripts/` | thin CLIs that pull and build the datasets |
 | `analysis/` | thin CLIs that run the model and write the tables of the paper and slides |
 | `docs/corrlib/` | model specification (`SPEC.md`), design decisions, model README |
+| `docs/risk/` | risk-management specification (`SPEC.md`) and design decisions |
 | `paper/`, `slides/` | LaTeX sources; tables come from `analysis/make_tables.py` |
-| `tests/` | pytest on synthetic data (`tests/corrlib/` for the model) |
+| `tests/` | pytest on synthetic data (`tests/corrlib/` for the model, `tests/risk/` for `saf.risk`) |
 | `notebooks/` | exploration only |

@@ -24,7 +24,7 @@ from saf.corrlib.significance import (clark_west, coefficient_stability, coeffic
 def frames(n_assets=16, n_months=60, seed=0, split=False, shock=0.02, noise=0.05):
     """48 train + 12 validation months; y = tanh(θ·[1, x]) + month shock + noise.
     Planted: intercept 0.2, RC_d 0.3, RC_w -0.2, RC_m 0.25; other 22 slopes 0.
-    split=True: pairs with size_absdiff >= 0.5 get a different θ."""
+    split=True: rows with the feature FRC_m >= 0 get a different θ (a feature-space split)."""
     rng = np.random.default_rng(seed)
     pairs = list(itertools.combinations(range(n_assets), 2))
     I = np.array([a for a, _ in pairs]); J = np.array([b for _, b in pairs])
@@ -33,10 +33,10 @@ def frames(n_assets=16, n_months=60, seed=0, split=False, shock=0.02, noise=0.05
     months = pd.period_range("2010-01", periods=n_months, freq="M")
     th = np.zeros(26); th[[0, 1, 2, 3]] = [0.2, 0.3, -0.2, 0.25]
     th2 = th.copy(); th2[[0, 3]] = [-0.1, 0.6]
-    hi = np.abs(size[I] - size[J]) >= 0.5
     X = np.clip(0.3 * rng.normal(size=(n_months * P, 25)), -1, 1)
+    hi = X[:, list(ALL_FEATURES).index("FRC_m")] >= 0.0
     F = np.column_stack([np.ones(len(X)), X])
-    theta = np.where((split & np.tile(hi, n_months))[:, None], th2, th)
+    theta = np.where((split & hi)[:, None], th2, th)
     y = np.tanh((F * theta).sum(1)) + np.repeat(shock * rng.normal(size=n_months), P) + noise * rng.normal(size=len(X))
     t = np.repeat(months.to_timestamp(how="end").normalize() - pd.offsets.MonthEnd(1), P)
     idx = pd.MultiIndex.from_arrays([t, np.tile(I, n_months), np.tile(J, n_months)], names=["t", "i", "j"])
@@ -205,14 +205,14 @@ def test_coefficient_tests_use_validation_months_only():
 def test_leaf_equality_rejects_planted_split():
     X, y, Z, tr, ctx = frames(seed=11, split=True)
     m = LocalLinearTree(max_leaves=2, min_leaf_pairs=10, lam=1e-3, prune=False).fit(X[tr], y[tr], Z[tr], ctx)
-    assert m.split_names_[m.partition_.trees[0].nodes_[0].var] == "size_absdiff"
+    assert m.split_names_[m.partition_.trees[0].nodes_[0].var] == "FRC_m"
     res = leaf_equality_test(m, X[~tr], y[~tr], Z[~tr], ctx, state=0)
     assert res["p_value"] < 0.05 and res["T"] == 12
 
 
 def test_leaf_equality_size_on_null():
     rej = 0
-    reps = 40
+    reps = 120                   # feature splits can isolate small leaves; 40 seeds is too noisy for a 10% bound
     for seed in range(reps):
         X, y, Z, tr, ctx = frames(seed=100 + seed)
         m = LocalLinearTree(max_leaves=2, min_leaf_pairs=10, lam=1e-3, prune=False,

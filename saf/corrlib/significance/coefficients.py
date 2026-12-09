@@ -14,7 +14,6 @@ import numpy as np
 import pandas as pd
 from scipy import stats
 
-from ..grouping import build_split_vars
 from ..models.base import origin_ordinals
 from ..models.nls import _f
 from ..penalty import Penalty
@@ -46,7 +45,7 @@ def coefficient_tests(model, X: pd.DataFrame, y: pd.Series, Z: pd.DataFrame, ctx
     names = np.array(["intercept", *feature_names])
     Xv = X.to_numpy(np.float64)
     F_all = model.std_.design(Xv)
-    S_all = build_split_vars(Z, model.split_names_)
+    S_all = model.split_matrix(X, Z)
     yv = y.to_numpy(np.float64)
     rows = []
     for s, tree in enumerate(model.partition_.trees):
@@ -121,7 +120,7 @@ def leaf_equality_test(model, X: pd.DataFrame, y: pd.Series, Z: pd.DataFrame, ct
     F_all = model.std_.design(X.to_numpy(np.float64)[idx])
     yv = y.to_numpy(np.float64)[idx]
     months = origin[idx]
-    leaf = tree.apply(build_split_vars(Z, model.split_names_)[idx])
+    leaf = tree.apply(model.split_matrix(X, Z)[idx])
     T = len(np.unique(months))
     if T < min_months:                            # too few validation months in this state
         return None
