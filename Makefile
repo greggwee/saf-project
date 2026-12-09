@@ -50,3 +50,11 @@ all: tables paper slides  ## tables, paper and slides
 
 clean:  ## LaTeX build files
 	latexmk -C -cd paper/main.tex slides/slides.tex
+
+.PHONY: section-5-2-erp section-5-2-erp-source
+
+section-5-2-erp:  ## reproduce the three-model ERP regressions and Section 5.2 PDF
+	$(PY) analysis/run_section_5_2_erp.py
+
+section-5-2-erp-source:  ## rebuild the Section 5.2 LaTeX insert without compiling a PDF
+	$(PY) analysis/build_section_5_2_erp.py --source-only

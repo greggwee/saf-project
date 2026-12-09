@@ -52,3 +52,8 @@ slides/*.pdf
 *.snm
 *.toc
 *.synctex.gz
+
+# Section 5.2 standalone preview and local regression checks
+/section_5_2_erp.pdf
+/validation.json
+/tmp/
