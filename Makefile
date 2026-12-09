@@ -7,7 +7,7 @@ RESULTS ?= results/corrlib_15min
 LEG1_RESULTS ?=
 
 .PHONY: help install test features model-inputs model denoised hmm-diagnostics modal-inputs modal-fit modal-status \
-        modal-evaluate modal-get tables figures paper slides all clean
+        modal-evaluate modal-get risk-sim tables figures paper slides all clean
 
 help:  ## list targets
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | sed 's/:.*##/\t/'
@@ -47,6 +47,9 @@ modal-status:  ## windows done on Modal
 modal-evaluate:  ## evaluation on Modal, then copy the results here
 	modal run analysis/modal_corrlib.py --stage evaluate --space $(SPACE) --hmm-inputs $(HMM_INPUTS)
 	modal volume get --force saf-model /results/corrlib_15min results/
+
+risk-sim:  ## simulated-alpha, risk-managed book on a synthetic market -> results/risk/ (docs/risk/SPEC.md)
+	$(PY) analysis/run_risk_simulation.py
 
 tables:  ## paper/tables/*.tex from $(RESULTS)/
 	$(PY) analysis/make_tables.py --results $(RESULTS) $(if $(LEG1_RESULTS),--leg1-results $(LEG1_RESULTS))
