@@ -56,8 +56,8 @@ tables:  ## paper/tables/*.tex from $(RESULTS)/
 figures:  ## paper/figures/*.pdf from $(RESULTS)/
 	$(PY) analysis/make_figures.py --results $(RESULTS)
 
-paper: tables figures  ## whitepaper PDF (paper/main.pdf)
-	latexmk -pdf -cd -interaction=nonstopmode paper/main.tex
+paper: tables figures  ## whitepaper PDF (paper/final.pdf)
+	latexmk -pdf -cd -interaction=nonstopmode paper/final.tex
 
 slides: tables figures  ## presentation PDF (slides/slides.pdf)
 	latexmk -pdf -cd -interaction=nonstopmode slides/slides.tex
@@ -65,4 +65,4 @@ slides: tables figures  ## presentation PDF (slides/slides.pdf)
 all: tables figures paper slides  ## tables, paper and slides
 
 clean:  ## LaTeX build files
-	latexmk -C -cd paper/main.tex slides/slides.tex
+	latexmk -C -cd paper/final.tex slides/slides.tex

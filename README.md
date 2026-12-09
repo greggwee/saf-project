@@ -17,7 +17,7 @@ WRDS TAQ + CRSP/Compustat/FF ──► data/taq, data/crsp, ...        data/scri
    corrlib inputs              ──► data/model_inputs/             data/scripts/build_model_inputs.py
    model, per rolling window   ──► results/corrlib_15min/         analysis/run_corrlib.py | modal_corrlib.py
    tables                      ──► paper/tables/                  analysis/make_tables.py
-   whitepaper, slides          ──► paper/main.pdf, slides/        make paper, make slides
+   whitepaper, slides          ──► paper/final.pdf, slides/       make paper, make slides
 ```
 
 Data is never committed (WRDS / Databento licences). The built `features/` folder is shared on the
