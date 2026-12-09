@@ -7,19 +7,21 @@
 * CRSP `crsp/crsp_dsf_v2_YYYY.parquet` (saf.wrds_pull): permno, dlycaldt, dlyret (total return).
 * FF `ff/ff_factors_daily.parquet`: date, mktrf, smb, hml, umd, rf (decimal, daily).
 
-The book needs a fixed asset set: `fixed_universe` keeps the PERMNOs that are in the forecast
-universe in every target month of the run and have a return on every trading day from the
-warm-up to the end (DECISIONS 20).
+Two universes (DECISIONS 20): the point-in-time one (`pit_universe`, `monthly_correlations`,
+`membership_matrix`: every asset that is ever forecast, tradable in the months it is in the forecast
+universe) and the older fixed survivor set (`fixed_universe`: the PERMNOs in every month with
+complete returns).
 """
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Sequence
 
 import numpy as np
 import pandas as pd
 
-from .covariance import MonthlyForecastCorrelation, pairs_to_correlation
+from .covariance import MonthlyForecastCorrelation, PITForecastCorrelation, pairs_to_correlation
 
 FORECAST_META = {"month", "target_month", "i", "j", "target", "has_target", "cap_i", "cap_j", "window"}
 FF_FACTORS = ("mktrf", "smb", "hml", "umd")
@@ -109,6 +111,76 @@ def fixed_universe(forecasts: pd.DataFrame, returns: pd.DataFrame, max_assets: i
     return ids
 
 
+def pit_universe(forecasts: pd.DataFrame, returns: pd.DataFrame) -> list[int]:
+    """Every PERMNO in any month's forecast universe that has a return column (sorted)."""
+    ever = np.union1d(forecasts["i"].unique(), forecasts["j"].unique())
+    return sorted(int(p) for p in ever if p in returns.columns)
+
+
+def _complete_members(a: np.ndarray, b: np.ndarray, k: int) -> np.ndarray:
+    """Positions (0..k-1) of the assets to keep so that every kept pair is present.
+
+    a, b: positions of the pairs present. When pairs are missing, the asset with the most missing
+    pairs is dropped, repeatedly, until none are missing (no numbers are invented).
+    """
+    present = np.eye(k, dtype=bool)
+    present[a, b] = present[b, a] = True
+    keep = np.ones(k, dtype=bool)
+    while True:
+        missing = ~present[np.ix_(keep, keep)]
+        if not missing.any():
+            return np.flatnonzero(keep)
+        worst = np.flatnonzero(keep)[missing.sum(axis=1).argmax()]
+        keep[worst] = False
+
+
+def monthly_correlations(forecasts: pd.DataFrame, assets: Sequence[int], value: str) -> dict:
+    """Target month -> (members, C): the month's correlation forecast over the assets it covers.
+
+    members: sorted positions in `assets` of the assets forecast that month (pairs with an asset
+    outside `assets` are ignored; assets with a missing pair are dropped, see _complete_members);
+    C: their (k, k) float32 correlation. `value` is a model column or "realized".
+    """
+    index = pd.Index(list(assets))
+    out = {}
+    for month, g in forecasts.groupby("target_month"):
+        a = index.get_indexer(g["i"].to_numpy())
+        b = index.get_indexer(g["j"].to_numpy())
+        keep = (a >= 0) & (b >= 0)
+        a, b, v = a[keep], b[keep], g[value].to_numpy()[keep]
+        ids = np.unique(np.concatenate([a, b]))
+        la, lb = np.searchsorted(ids, a), np.searchsorted(ids, b)
+        if len(np.unique(np.minimum(la, lb) * len(ids) + np.maximum(la, lb))) != len(la):
+            raise ValueError(f"duplicate pairs in target month {month}")
+        kept = _complete_members(la, lb, len(ids))
+        c = np.eye(len(ids), dtype=np.float32)
+        c[la, lb] = v
+        c[lb, la] = v
+        out[month] = (ids[kept], c[np.ix_(kept, kept)])
+    return out
+
+
+def membership_matrix(monthly: dict, dates: pd.DatetimeIndex, n_assets: int) -> np.ndarray:
+    """(T, N) bool: asset tradable-by-membership on each date = in its month's forecast universe.
+
+    Dates in months without a forecast (the warm-up) are all False. Known at the end of the
+    previous month, so it uses no future information.
+    """
+    months = pd.PeriodIndex(dates, freq="M")
+    out = np.zeros((len(dates), n_assets), dtype=bool)
+    for month, (members, _) in monthly.items():
+        out[np.ix_(np.asarray(months == month), members)] = True
+    return out
+
+
+def pit_forecast_provider(monthly: dict, min_eig: float = 0.0) -> PITForecastCorrelation:
+    """PITForecastCorrelation of monthly_correlations output (`n_repaired` counts PSD repairs).
+
+    min_eig > 0 floors every month's eigenvalues (covariance.floor_eigenvalues).
+    """
+    return PITForecastCorrelation(monthly, min_eig=min_eig)
+
+
 def correlation_by_month(forecasts: pd.DataFrame, assets: Sequence[int], value: str) -> dict:
     """Target month -> (N, N) correlation matrix of `value` over the fixed universe."""
     a = set(assets)
@@ -126,6 +198,54 @@ def forecast_provider(forecasts: pd.DataFrame, assets: Sequence[int], value: str
     mats = correlation_by_month(forecasts, assets, value)
     repaired = sum(np.linalg.eigvalsh(c)[0] < -1e-8 for c in mats.values())
     return MonthlyForecastCorrelation(mats, assets, repair=repair), int(repaired)
+
+
+@dataclass
+class RealInputs:
+    """The aligned inputs of a real-data run: forecasts (pairs), assets (PERMNOs, the column
+    order), dates (T,), excess returns (T, N) with NaN where there is none, factors (T, K), the
+    index of the first trading day (`warmup` rows precede it) and the first/last target month."""
+
+    forecasts: pd.DataFrame
+    assets: list[int]
+    dates: pd.DatetimeIndex
+    excess: np.ndarray
+    factors: np.ndarray
+    warmup: int
+    first: pd.Period
+    last: pd.Period
+
+
+def load_inputs(data: Path, root: Path, models: Sequence[str], start: str | None, end: str | None,
+                warmup: int = 252, universe: str = "pit", max_assets: int | None = None) -> RealInputs:
+    """Load forecasts, CRSP returns and FF factors and align them (shared by the risk scripts).
+
+    data: folder with crsp/ and ff/; root: the forecast folder; models: forecast columns to load;
+    start/end: target months; warmup: return days kept before the first target month;
+    universe: "pit" (every PERMNO ever forecast) or "fixed" (survivors, DECISIONS 20);
+    max_assets: reproducible random subset (seed 0) for quick runs.
+    """
+    data = Path(data)
+    fc = load_forecasts(root, models, start, end)
+    first, last = fc["target_month"].min(), fc["target_month"].max()
+    trade_start = first.start_time
+    load_start = trade_start - pd.offsets.BDay(int(warmup * 1.6))  # calendar room for holidays
+    returns = load_crsp_daily(data / "crsp", str(load_start.date()), str(last.end_time.date()))
+    ff = load_ff_daily(data / "ff" / "ff_factors_daily.parquet")
+    pre = returns.index[returns.index < trade_start]
+    if len(pre) < warmup:
+        raise ValueError(f"only {len(pre)} return days before {first}; need {warmup}")
+    returns = returns.loc[pre[-warmup]:]
+    if universe == "pit":
+        assets = pit_universe(fc, returns)
+        if max_assets is not None and len(assets) > max_assets:
+            assets = sorted(np.random.default_rng(0).choice(assets, max_assets, replace=False).tolist())
+    elif universe == "fixed":
+        assets = fixed_universe(fc, returns, max_assets)
+    else:
+        raise ValueError("universe must be pit or fixed")
+    dates, excess, factors = align_inputs(returns, ff, assets)
+    return RealInputs(fc, assets, dates, excess, factors, int((dates < trade_start).sum()), first, last)
 
 
 def align_inputs(returns: pd.DataFrame, ff: pd.DataFrame, assets: Sequence[int]):

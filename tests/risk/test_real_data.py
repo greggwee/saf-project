@@ -7,8 +7,10 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from saf.risk.real_data import (align_inputs, correlation_by_month, fixed_universe, forecast_models,
-                                forecast_provider, load_crsp_daily, load_ff_daily, load_forecasts)
+from saf.risk.real_data import (_complete_members, align_inputs, correlation_by_month, fixed_universe,
+                                forecast_models, forecast_provider, load_crsp_daily, load_ff_daily,
+                                load_forecasts, membership_matrix, monthly_correlations,
+                                pit_forecast_provider, pit_universe)
 from saf.risk.synthetic import make_market
 
 N, PERMNO0 = 15, 10001
@@ -68,16 +70,68 @@ def test_loaders_and_universe(tmp_path):
     assert np.allclose(excess[:, 0], m.returns[:, 1] - 1e-5)
 
 
-def test_run_risk_book_end_to_end(tmp_path, monkeypatch):
+def test_missing_pairs_drop_the_asset_with_most_gaps():
+    pairs = [(i, j) for i in range(5) for j in range(i + 1, 5) if (i, j) not in {(0, 1), (0, 2)}]
+    kept = _complete_members(np.array([p[0] for p in pairs]), np.array([p[1] for p in pairs]), 5)
+    assert kept.tolist() == [1, 2, 3, 4]  # asset 0 has two gaps; dropping it fixes both
+    full = [(i, j) for i in range(4) for j in range(i + 1, 4)]
+    assert _complete_members(np.array([p[0] for p in full]), np.array([p[1] for p in full]), 4).tolist() == [0, 1, 2, 3]
+
+
+def test_point_in_time_universe_membership_and_provider(tmp_path):
+    m, permnos = _write_layout(tmp_path, drop_permno_in="2015-03")
+    fc = load_forecasts(tmp_path / "forecasts_har_blt_leg2", ["har", "blt"])
+    r = load_crsp_daily(tmp_path / "crsp", "2014-01-01", "2015-12-31")
+    assets = pit_universe(fc, r)
+    assert assets == permnos.tolist()  # permno 10001 is in the universe in the other months
+    monthly = monthly_correlations(fc, assets, "har")
+    assert len(monthly) == 12
+    mar = monthly[pd.Period("2015-03", "M")]
+    assert 0 not in mar[0] and len(mar[0]) == N - 1 and mar[1].dtype == np.float32
+    member = membership_matrix(monthly, r.index, len(assets))
+    in_mar = (r.index.to_period("M") == pd.Period("2015-03", "M"))
+    assert not member[in_mar][:, 0].any() and member[in_mar][:, 1:].all()
+    assert not member[r.index < "2015-01-01"].any()  # warm-up: no forecast, no membership
+    prov = pit_forecast_provider(monthly)
+    assert prov.n_repaired == 0
+    c = prov(pd.Timestamp("2015-03-10"), None, assets=np.array([1, 2, 3]))
+    assert c.shape == (3, 3) and np.allclose(np.diag(c), 1)
+    with pytest.raises(KeyError):
+        prov(pd.Timestamp("2015-03-10"), None, assets=np.array([0, 1]))
+
+
+def test_missing_pair_in_a_month_drops_a_stock_not_the_run(tmp_path):
     _write_layout(tmp_path)
+    f = tmp_path / "forecasts_har_blt_leg2" / "year=2015" / "part-2015-01.parquet"
+    df = pd.read_parquet(f)
+    first_month = df["target_month"].min()
+    drop = df.index[(df["target_month"] == first_month) & (df["i"] == PERMNO0 + 3) & (df["j"] == PERMNO0 + 7)]
+    df.drop(drop).to_parquet(f)
+    fc = load_forecasts(tmp_path / "forecasts_har_blt_leg2", ["har"])
+    monthly = monthly_correlations(fc, list(range(PERMNO0, PERMNO0 + N)), "har")
+    members, c = monthly[pd.Period(first_month, "M")]
+    assert len(members) == N - 1 and len(c) == N - 1 and np.isfinite(c).all()
+    assert (3 in members) != (7 in members)  # exactly one of the pair was dropped
+
+
+@pytest.mark.parametrize("universe", ["pit", "fixed"])
+def test_run_risk_book_end_to_end(tmp_path, universe):
+    _write_layout(tmp_path, drop_permno_in="2015-03")
     sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "analysis"))
     import run_risk_book
 
     out = tmp_path / "out"
     rc = run_risk_book.main(["--data", str(tmp_path), "--warmup", "252", "--start", "2015-02",
-                             "--end", "2015-06", "--run", "t", "--out", str(out)])
+                             "--end", "2015-06", "--universe", universe, "--run", "t", "--out", str(out)])
     assert rc == 0
     s = json.loads((out / "t" / "summary.json").read_text())
-    assert s["model"] == "har" and s["n_assets"] == N and s["max_abs_net_exposure"] < 1e-9
+    assert s["model"] == "har" and s["universe"] == universe and s["max_abs_net_exposure"] < 1e-9
     race = pd.read_csv(out / "t" / "horse_race.csv", index_col=0)
     assert {"corrlib_har", "corrlib_blt", "realized_hindsight", "raw_daily"} <= set(race.index)
+    daily = pd.read_csv(out / "t" / "daily.csv", index_col=0)
+    if universe == "pit":
+        # permno 10001 leaves in March: 15 names tradable except that month
+        assert s["n_assets"] == N and s["n_tradable_min"] == N - 1 and s["n_tradable_max"] == N
+        assert daily["n_tradable"].min() == N - 1
+    else:
+        assert s["n_assets"] == N - 1 and s["n_tradable_min"] == s["n_tradable_max"] == N - 1

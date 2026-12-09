@@ -5,9 +5,12 @@ Inputs (team Drive "Data" folder, copied under data/, gitignored):
     data/crsp/crsp_dsf_v2_YYYY.parquet                   CRSP daily returns
     data/ff/ff_factors_daily.parquet                     FF daily factors (B_hat, rf)
 
-The book trades a fixed universe: the PERMNOs in every target month's forecast universe with
-complete daily returns (saf.risk.real_data). C_t for a day in month m is the forecast made at the
-end of month m-1. Writes results/risk/<run>/: daily.csv, summary.json, bias_ratio.csv,
+Universe (--universe): "pit" (default) trades the point-in-time S&P 500: every day the book holds
+the stocks in that month's forecast universe that also have a full trailing year of returns;
+entrants are added, leavers are closed out at the rebalance (cost charged) and a delisted stock
+earns 0 afterwards. "fixed" is the older survivor set: only PERMNOs in every month's universe with
+complete returns (survivorship-biased). C_t for a day in month m is the forecast made at the end of
+month m-1 (saf.risk.real_data, saf.risk.universe). Writes results/risk/<run>/: daily.csv, summary.json, bias_ratio.csv,
 horse_race.csv (corrlib forecast against trailing estimates and the realized-correlation hindsight
 benchmark).
 
@@ -15,6 +18,7 @@ Examples:
     python analysis/run_risk_book.py --list-models
     python analysis/run_risk_book.py --max-assets 150 --start 2016-01 --end 2017-12
     python analysis/run_risk_book.py --correlation pca          # same book, trailing PCA C_t
+    python analysis/run_risk_book.py --universe fixed            # the survivor-only universe
 """
 from __future__ import annotations
 
@@ -30,8 +34,9 @@ import pandas as pd
 from saf.risk import BacktestConfig, ErrorProcess, ICProcess, RiskConfig, run_backtest
 from saf.risk.constants import DAYS_PER_YEAR, VOL_TARGET_ANNUAL
 from saf.risk.covariance import TrailingCorrelation
-from saf.risk.real_data import (align_inputs, fixed_universe, forecast_models, forecast_provider,
-                                load_crsp_daily, load_ff_daily, load_forecasts)
+from saf.risk.real_data import (forecast_models, forecast_provider, load_inputs, membership_matrix,
+                                monthly_correlations, pit_forecast_provider)
+from saf.risk.universe import eligibility_matrix
 from saf.risk.validation import (bias_ratio, covariance_horse_race, raw_daily_builder,
                                  smoothed_monthly_builder, stress_labels, summarize)
 
@@ -45,6 +50,11 @@ def parse_args(argv=None) -> argparse.Namespace:
     p.add_argument("--list-models", action="store_true")
     p.add_argument("--start", default=None, help="first target month YYYY-MM (default: first available)")
     p.add_argument("--end", default=None, help="last target month YYYY-MM (default: last available)")
+    p.add_argument("--universe", choices=["pit", "fixed"], default="pit",
+                   help="pit: point-in-time S&P 500 membership; fixed: survivors only")
+    p.add_argument("--min-eig", type=float, default=0.1,
+                   help="pit universe: floor on each monthly forecast's eigenvalues (0 = as delivered); "
+                        "corrlib's forecasts have near-zero eigenvalues that an optimizer exploits")
     p.add_argument("--max-assets", type=int, default=None, help="random subset of the universe, for speed")
     p.add_argument("--correlation", choices=["forecast", "realized", "pca", "shrunk", "sample"],
                    default="forecast", help="C_t of the book; realized = hindsight benchmark")
@@ -76,33 +86,44 @@ def main(argv=None) -> int:
         raise SystemExit(f"--model {model!r} not in {models}")
 
     t0 = time.time()
-    fc = load_forecasts(root, models, a.start, a.end)
-    first, last = fc["target_month"].min(), fc["target_month"].max()
-    trade_start = first.start_time
-    load_start = trade_start - pd.offsets.BDay(int(a.warmup * 1.6))  # enough calendar room for holidays
-    returns = load_crsp_daily(a.data / "crsp", str(load_start.date()), str(last.end_time.date()))
-    ff = load_ff_daily(a.data / "ff" / "ff_factors_daily.parquet")
-
-    pre = returns.index[returns.index < trade_start]
-    if len(pre) < a.warmup:
-        raise SystemExit(f"only {len(pre)} return days before {first}; need {a.warmup}")
-    returns = returns.loc[pre[-a.warmup]:]
-    assets = fixed_universe(fc, returns, a.max_assets)
-    dates, excess, factors = align_inputs(returns, ff, assets)
-    warmup = int((dates < trade_start).sum())
-    print(f"model {model}: target months {first}..{last}, {len(assets)} assets, "
-          f"{len(dates) - warmup - 1} trading days (loaded in {time.time() - t0:.0f}s)")
+    try:
+        inp = load_inputs(a.data, root, models, a.start, a.end, a.warmup, a.universe, a.max_assets)
+    except ValueError as exc:
+        raise SystemExit(str(exc))
+    fc, assets, dates, excess, factors = inp.forecasts, inp.assets, inp.dates, inp.excess, inp.factors
+    warmup, first, last = inp.warmup, inp.first, inp.last
+    pit = a.universe == "pit"
 
     model_providers, repaired = {}, {}
-    for m in models:
-        model_providers[m], repaired[m] = forecast_provider(fc, assets, m)
+    raw_providers = {}
+    if pit:
+        monthly = {m: monthly_correlations(fc, assets, m) for m in [*models, "realized"]}
+        member = membership_matrix(monthly[model], dates, len(assets))
+        for m in [*models, "realized"]:
+            floor = 0.0 if m == "realized" else a.min_eig  # the hindsight benchmark is left as is
+            model_providers[m] = pit_forecast_provider(monthly[m], floor)
+            repaired[m] = model_providers[m].n_repaired
+            if floor > 0:
+                repaired[m] = (repaired[m], model_providers[m].n_floored)
+                raw_providers[m] = pit_forecast_provider(monthly[m])  # as delivered, for the horse race
+        provider_real = model_providers.pop("realized")
+        del monthly
+    else:
+        member = None
+        for m in models:
+            model_providers[m], repaired[m] = forecast_provider(fc, assets, m)
+        provider_real, _ = forecast_provider(fc, assets, "realized")
+    del fc
     provider_fc = model_providers[model]
-    provider_real, _ = forecast_provider(fc, assets, "realized")
+    tradable = eligibility_matrix(excess, member, BacktestConfig().loading_window)
+    n_trade = tradable[warmup:len(dates) - 1].sum(axis=1)
+    print(f"model {model}: {a.universe} universe, target months {first}..{last}, {len(assets)} assets "
+          f"({n_trade.min()}-{n_trade.max()} tradable per day), {len(dates) - warmup - 1} trading days "
+          f"(loaded in {time.time() - t0:.0f}s)")
     providers = {"forecast": provider_fc, "realized": provider_real,
                  "pca": TrailingCorrelation(estimator="pca", n_factors=len(factors[0])),
                  "shrunk": TrailingCorrelation(), "sample": TrailingCorrelation(estimator="sample")}
-    if any(repaired.values()):
-        print(f"  forecast months repaired to PSD on this universe: {repaired}")
+    print(f"  months repaired to PSD / (PSD repaired, eigenvalue-floored at {a.min_eig}): {repaired}")
 
     rng = np.random.default_rng(a.seed)
     ic = ICProcess.from_interval(a.ic_min, a.ic_max, a.ic_half_life)
@@ -116,7 +137,8 @@ def main(argv=None) -> int:
                   f"vol {rec['ex_ante_vol_month']:.4f}  iters {rec['solver_iterations']}", flush=True)
 
     t1 = time.time()
-    res = run_backtest(dates, excess, factors, providers[a.correlation], ic, err, rng, cfg, progress)
+    res = run_backtest(dates, excess, factors, providers[a.correlation], ic, err, rng, cfg, progress,
+                       universe=member)
     daily = res.daily
     print(f"backtest done in {time.time() - t1:.0f}s")
 
@@ -125,8 +147,15 @@ def main(argv=None) -> int:
     vol_fc = daily["ex_ante_vol_month"].to_numpy()
     bias = pd.concat({"total": bias_ratio(daily["gross"].to_numpy(), vol_fc, labels),
                       "surprise": bias_ratio(daily["surprise"].to_numpy(), vol_fc, labels)}, names=["pnl"])
-    summary = summarize(daily, len(assets), risk.vol_target_monthly)
-    summary.update(model=model, correlation=a.correlation, n_assets=len(assets), psd_repaired_months=repaired,
+    breadth = int(round(daily["n_tradable"].mean()))
+    summary = summarize(daily, breadth, risk.vol_target_monthly)
+    summary.update(model=model, correlation=a.correlation, universe=a.universe, n_assets=len(assets),
+                   min_eig=a.min_eig if pit else 0.0,
+                   n_tradable_mean=float(daily["n_tradable"].mean()), n_tradable_min=int(n_trade.min()),
+                   n_tradable_max=int(n_trade.max()),
+                   forced_turnover_mean=float(daily["forced_turnover"].mean()),
+                   days_no_return_held=int((daily["n_no_return_next"] > 0).sum()),
+                   psd_repaired_months=repaired,
                    bias_ratio_total=float(bias.loc[("total", "all"), "bias"]),
                    bias_ratio_surprise=float(bias.loc[("surprise", "all"), "bias"]),
                    settings=vars(a) | {"data": str(a.data), "forecasts": str(root), "out": str(a.out)})
@@ -134,14 +163,17 @@ def main(argv=None) -> int:
     race = None
     if not a.no_horse_race:
         builders = {f"corrlib_{m}": smoothed_monthly_builder(p) for m, p in model_providers.items()}
+        builders |= {f"corrlib_{m}_as_delivered": smoothed_monthly_builder(p) for m, p in raw_providers.items()}
         builders |= {"realized_hindsight": smoothed_monthly_builder(provider_real),
                     "trailing_pca": smoothed_monthly_builder(providers["pca"]),
                     "trailing_shrunk": smoothed_monthly_builder(providers["shrunk"]),
                     "trailing_sample": smoothed_monthly_builder(providers["sample"]),
                     "raw_daily": raw_daily_builder()}
-        race = covariance_horse_race(dates, excess, builders, start=warmup)
+        race = covariance_horse_race(dates, excess, builders, start=warmup,
+                                     tradable=tradable if pit else None)
 
-    run = a.run or f"real_{model}_{a.correlation}_n{len(assets)}_{first}_{last}_s{a.seed}"
+    floor_tag = f"_floor{a.min_eig:g}" if pit and a.min_eig > 0 else ""
+    run = a.run or f"real_{a.universe}_{model}{floor_tag}_{a.correlation}_n{len(assets)}_{first}_{last}_s{a.seed}"
     out = a.out / run
     out.mkdir(parents=True, exist_ok=True)
     daily.to_csv(out / "daily.csv")
