@@ -131,12 +131,24 @@ class ErrorProcess:
             out = out + math.sqrt(self.factor_share / self.n_factors) * (self.gamma @ self.g)
         return out
 
-    def step(self) -> np.ndarray:
-        """Advance the AR(1) states one day and return eta_t (N,), mean 0 and sd 1."""
+    def step(self, mask: np.ndarray | None = None) -> np.ndarray:
+        """Advance the AR(1) states one day and return eta_t (N,), mean 0 and sd 1.
+
+        mask: boolean (N,) of the assets in the cross-section today (a changing universe). The raw
+        state of every asset keeps evolving; eta is standardized over the masked assets only and is
+        0 for the others.
+        """
         self.u = self.phi * self.u + self._innov * self._rng.standard_normal(self.n_assets)
         if self.n_factors:
             self.g = self.phi * self.g + self._innov * self._rng.standard_normal(self.n_factors)
-        return _standardize(self.raw)
+        if mask is None:
+            return _standardize(self.raw)
+        mask = np.asarray(mask, bool)
+        if mask.shape != (self.n_assets,) or mask.sum() < 2:
+            raise ValueError("mask must be a boolean (N,) array with at least two assets")
+        out = np.zeros(self.n_assets)
+        out[mask] = _standardize(self.raw[mask])
+        return out
 
 
 def simulate_scores(alpha_true: np.ndarray, ic: float, eta: np.ndarray,

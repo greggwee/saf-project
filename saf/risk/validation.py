@@ -80,7 +80,7 @@ def stress_labels(market_returns: np.ndarray, quantile: float = 0.8,
 
 # ------------------------------------------------------------------------ covariance horse race
 
-CovBuilder = Callable[[pd.Timestamp, np.ndarray], np.ndarray]
+CovBuilder = Callable[..., np.ndarray]  # (date, history, assets=None) -> monthly covariance
 
 
 def min_variance_weights(cov: np.ndarray, ridge: float = 1e-10) -> np.ndarray:
@@ -95,20 +95,29 @@ def min_variance_weights(cov: np.ndarray, ridge: float = 1e-10) -> np.ndarray:
 
 
 def covariance_horse_race(dates: pd.DatetimeIndex, returns: np.ndarray, builders: Mapping[str, CovBuilder],
-                          start: int, refresh: int = DAYS_PER_MONTH) -> pd.DataFrame:
+                          start: int, refresh: int = DAYS_PER_MONTH,
+                          tradable: np.ndarray | None = None) -> pd.DataFrame:
     """Out-of-sample realized vol of minimum-variance portfolios, one per covariance builder.
 
     At each t = start, start + refresh, ...: w = minvar(builder(dates[t], returns[:t+1])), held over
-    rows t+1 .. t+refresh. Returns one row per builder: realized annualized vol, mean gross
-    leverage, rank (1 = lowest vol, the winner).
+    rows t+1 .. t+refresh. tradable: (T, N) bool (saf.risk.universe.eligibility_matrix) for a
+    changing universe; each builder then sees only the tradable columns (assets=their positions),
+    and a held asset with no return earns 0. Returns one row per builder: realized annualized vol,
+    mean gross leverage, rank (1 = lowest vol, the winner).
     """
     r = np.asarray(returns, float)
     out = []
     for name, build in builders.items():
         pnl, gross = [], []
         for t in range(start, len(r) - 1, refresh):
-            w = min_variance_weights(build(dates[t], r[:t + 1]))
-            pnl.append(r[t + 1:t + 1 + refresh] @ w)
+            if tradable is None:
+                idx = np.arange(r.shape[1])
+                cov = build(dates[t], r[:t + 1])
+            else:
+                idx = np.flatnonzero(tradable[t])
+                cov = build(dates[t], r[:t + 1][:, idx], assets=idx)
+            w = min_variance_weights(cov)
+            pnl.append(np.nan_to_num(r[t + 1:t + 1 + refresh][:, idx]) @ w)
             gross.append(np.abs(w).sum())
         p = np.concatenate(pnl)
         out.append(dict(builder=name, realized_vol_annual=float(p.std(ddof=1) * math.sqrt(DAYS_PER_YEAR)),
@@ -120,7 +129,7 @@ def covariance_horse_race(dates: pd.DatetimeIndex, returns: np.ndarray, builders
 
 def raw_daily_builder(window: int = DAYS_PER_YEAR) -> CovBuilder:
     """Sample covariance of the last `window` daily returns x 21 (the raw daily estimate)."""
-    def build(date, history):
+    def build(date, history, assets=None):
         return np.cov(history[-window:], rowvar=False) * DAYS_PER_MONTH
     return build
 
@@ -133,11 +142,12 @@ def smoothed_monthly_builder(correlation, half_life: float = 15.0, max_lag: int 
                              sample_correlation)
     from .vol import lag_ewma_monthly_vol
 
-    def build(date, history):
-        c = correlation(date, history)
+    def build(date, history, assets=None):
+        c = correlation(date, history) if assets is None else correlation(date, history, assets=assets)
         if spike_blend is not None:
             c = blend_correlation_spike(c, average_correlation(sample_correlation(history[-21:])), *spike_blend)
-        return monthly_covariance(lag_ewma_monthly_vol(history[-4 * DAYS_PER_YEAR:], half_life, max_lag), c)
+        past = np.nan_to_num(history[-4 * DAYS_PER_YEAR:])  # rows before a listing count as 0 (DECISIONS 20)
+        return monthly_covariance(lag_ewma_monthly_vol(past, half_life, max_lag), c)
     return build
 
 

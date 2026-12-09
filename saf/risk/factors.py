@@ -32,6 +32,24 @@ def estimate_loadings(returns: np.ndarray, factors: np.ndarray,
     return coef.T.copy(), np.zeros(r.shape[1])
 
 
+def estimate_loadings_panel(returns: np.ndarray, factors: np.ndarray,
+                            intercept: bool = True) -> tuple[np.ndarray, np.ndarray]:
+    """estimate_loadings for a panel with gaps: assets with any NaN in the window get NaN loadings.
+
+    returns: (T, N) with NaN where an asset has no return (not listed yet, delisted); factors:
+    (T, K), finite. Returns (B (N, K), intercepts (N,)), NaN rows for incomplete assets. For a panel
+    without gaps the result equals estimate_loadings.
+    """
+    r = np.asarray(returns, float)
+    f = np.asarray(factors, float)
+    out = np.full((r.shape[1], f.shape[1]), np.nan)
+    icpt = np.full(r.shape[1], np.nan)
+    full = np.isfinite(r).all(axis=0)
+    if full.any():
+        out[full], icpt[full] = estimate_loadings(r[:, full], f, intercept)
+    return out, icpt
+
+
 def residual_returns(returns: np.ndarray, factors: np.ndarray, loadings: np.ndarray) -> np.ndarray:
     """Factor-neutral returns R - f B' (rows as in `returns`), same shape as `returns`."""
     r = np.asarray(returns, float)

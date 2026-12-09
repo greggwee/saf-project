@@ -91,5 +91,7 @@ class OracleCorrelation:
         self.market = market
         self._loc = {d: k for k, d in enumerate(market.dates)}
 
-    def __call__(self, date: pd.Timestamp, history: np.ndarray) -> np.ndarray:
-        return self.market.true_correlation(self._loc[pd.Timestamp(date)])
+    def __call__(self, date: pd.Timestamp, history: np.ndarray,
+                 assets: np.ndarray | None = None) -> np.ndarray:
+        c = self.market.true_correlation(self._loc[pd.Timestamp(date)])
+        return c if assets is None else c[np.ix_(assets, assets)]

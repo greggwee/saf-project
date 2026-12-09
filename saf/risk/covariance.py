@@ -37,6 +37,27 @@ def check_correlation(c: np.ndarray, tol: float = 1e-8, repair: bool = False) ->
     return c
 
 
+def floor_eigenvalues(corr: np.ndarray, min_eig: float) -> np.ndarray:
+    """Clip the eigenvalues of a correlation matrix at `min_eig` and restore the unit diagonal.
+
+    corrlib projects its raw forecasts onto valid correlation matrices with a tiny eigenvalue floor
+    (~2e-6), which leaves a few near-zero-variance directions that an optimizer then loads (DECISIONS
+    21). Raising the floor to a meaningful level (a healthy ~500-stock correlation matrix has a
+    smallest eigenvalue of 0.1-0.5) removes them. Rescaling to unit diagonal lowers the smallest
+    eigenvalue slightly below `min_eig`. A matrix already above the floor is returned unchanged.
+    """
+    c = np.asarray(corr, float)
+    vals, vecs = np.linalg.eigh(c)
+    if min_eig <= 0 or vals[0] >= min_eig:
+        return c
+    fixed = (vecs * np.maximum(vals, min_eig)) @ vecs.T
+    sd = np.sqrt(np.diag(fixed))
+    fixed = fixed / np.outer(sd, sd)
+    fixed = (fixed + fixed.T) / 2
+    np.fill_diagonal(fixed, 1.0)
+    return fixed
+
+
 def monthly_covariance(sigma_month: np.ndarray, corr: np.ndarray) -> np.ndarray:
     """Sigma_month = D C D, D = diag(sigma_month) (monthly vols, decimal)."""
     s = np.asarray(sigma_month, float)
@@ -131,11 +152,13 @@ def pairs_to_correlation(pairs: pd.DataFrame, assets: Sequence, value: str,
 class CorrelationProvider(Protocol):
     """Gives the monthly correlation forecast C_t known at the close of `date`.
 
-    history: (t+1, N) returns of rows <= t, in the backtest's asset order. Implementations must not
-    use any information after `date`.
+    history: (t+1, M) returns of rows <= t for the M assets asked about. assets: the positions of
+    those M assets in the run's full asset order; None for a fixed universe (M = N). Returns an
+    (M, M) correlation matrix. Implementations must not use any information after `date`.
     """
 
-    def __call__(self, date: pd.Timestamp, history: np.ndarray) -> np.ndarray: ...
+    def __call__(self, date: pd.Timestamp, history: np.ndarray,
+                 assets: np.ndarray | None = None) -> np.ndarray: ...
 
 
 def shrunk_correlation(returns: np.ndarray) -> np.ndarray:
@@ -184,12 +207,19 @@ class TrailingCorrelation:
         self.window, self.refresh, self.estimator, self.n_factors = window, refresh, estimator, n_factors
         self._cached: np.ndarray | None = None
         self._cached_at = -1
+        self._cached_assets: np.ndarray | None = None
 
-    def __call__(self, date: pd.Timestamp, history: np.ndarray) -> np.ndarray:
+    def __call__(self, date: pd.Timestamp, history: np.ndarray,
+                 assets: np.ndarray | None = None) -> np.ndarray:
         t = len(history)
         if t < self.window:
             raise ValueError(f"TrailingCorrelation needs {self.window} rows, has {t}")
-        if self._cached is None or t - self._cached_at >= self.refresh or t < self._cached_at:
+        same = (assets is None and self._cached_assets is None) or (
+            assets is not None and self._cached_assets is not None
+            and np.array_equal(assets, self._cached_assets))
+        if (self._cached is None or not same or t - self._cached_at >= self.refresh
+                or t < self._cached_at):
+            self._cached_assets = None if assets is None else np.array(assets)
             h = history[-self.window:]
             if self.estimator == "pca":
                 self._cached = pca_factor_correlation(h, self.n_factors)
@@ -216,8 +246,64 @@ class MonthlyForecastCorrelation:
                 c = c.loc[self.assets, self.assets].to_numpy(float)
             self._f[pd.Period(month, freq="M")] = check_correlation(c, repair=repair)
 
-    def __call__(self, date: pd.Timestamp, history: np.ndarray) -> np.ndarray:
+    def __call__(self, date: pd.Timestamp, history: np.ndarray,
+                 assets: np.ndarray | None = None) -> np.ndarray:
         month = pd.Timestamp(date).to_period("M")
         if month not in self._f:
             raise KeyError(f"no correlation forecast for target month {month}")
-        return self._f[month]
+        c = self._f[month]
+        return c if assets is None else c[np.ix_(assets, assets)]
+
+
+class PITForecastCorrelation:
+    """Monthly correlation forecasts over a point-in-time (changing) universe.
+
+    forecasts: mapping pd.Period (target month) -> (members, C): `members` are the sorted positions
+    (in the run's full asset order) of the assets forecast that month and C their (k, k) correlation
+    (stored as float32; forecast files hold float32). On day d it returns the sub-matrix of the
+    forecast whose target month contains d for the requested `assets`, and raises KeyError when the
+    month is missing or an asset is not in that month's forecast (no silent fallback). A month
+    that is not positive semi-definite is repaired (`n_repaired` counts them). min_eig > 0 floors
+    each month's eigenvalues first (`floor_eigenvalues`; `n_floored` counts the months changed).
+    """
+
+    def __init__(self, forecasts: Mapping[pd.Period, tuple[np.ndarray, np.ndarray]],
+                 min_eig: float = 0.0):
+        self._f: dict[pd.Period, tuple[np.ndarray, np.ndarray]] = {}
+        self.n_repaired = 0
+        self.n_floored = 0
+        self.min_eig = min_eig
+        for month, (members, c) in forecasts.items():
+            members = np.asarray(members, np.int64)
+            if members.ndim != 1 or (np.diff(members) <= 0).any():
+                raise ValueError("members must be sorted, unique positions")
+            try:
+                checked = check_correlation(c)
+            except ValueError as exc:
+                if "semi-definite" not in str(exc):
+                    raise
+                checked = check_correlation(c, repair=True)
+                self.n_repaired += 1
+            if min_eig > 0:
+                conditioned = floor_eigenvalues(checked, min_eig)
+                self.n_floored += int(conditioned is not checked)
+                checked = conditioned
+            self._f[pd.Period(month, freq="M")] = (members, checked.astype(np.float32))
+
+    def members(self, month: pd.Period) -> np.ndarray:
+        """Sorted positions of the assets forecast for `month`."""
+        return self._f[pd.Period(month, freq="M")][0]
+
+    def __call__(self, date: pd.Timestamp, history: np.ndarray,
+                 assets: np.ndarray | None = None) -> np.ndarray:
+        month = pd.Timestamp(date).to_period("M")
+        if month not in self._f:
+            raise KeyError(f"no correlation forecast for target month {month}")
+        members, c = self._f[month]
+        if assets is None:
+            return c.astype(float)
+        assets = np.asarray(assets, np.int64)
+        pos = np.searchsorted(members, assets)
+        if (pos >= len(members)).any() or (members[np.minimum(pos, len(members) - 1)] != assets).any():
+            raise KeyError(f"assets outside the {month} forecast universe were requested")
+        return c[np.ix_(pos, pos)].astype(float)
