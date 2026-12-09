@@ -65,14 +65,56 @@ are marked **open**: they stay configurable, and the team should confirm them.
     1e-7 per name that an exact solver would not make (cost: ~tc × 1e-5 of NAV per day). The
     weights come from the w-step so that neutrality is exact; tighten `eps_abs` / `eps_rel` in
     `RiskConfig` for more precision.
-20. **Fixed universe on real data.** corrlib's forecasts follow the point-in-time S&P 500, so
-    membership changes monthly, but the backtest holds a fixed asset set (vol state, signal error
-    and previous weights are per asset). `real_data.fixed_universe` keeps the PERMNOs in the
-    forecast universe in every target month of the run that also have a CRSP return on every day
-    from the warm-up on: 310 names for 2015-01 to 2026-06. This is survivorship-biased (no
-    entrants, no delistings); a changing universe is future work. `--max-assets` takes a
-    reproducible random subset for quick runs. Excess returns are `dlyret - rf` (FF daily), and B̂
-    uses mktrf, smb, hml and umd. Forecast months that miss PSD on the sub-universe (float32
-    rounding) are repaired and counted.
-21. **Python.** The code runs on Python ≥ 3.10 with numpy, pandas and scipy only. Tested on
+20. **Point-in-time universe on real data.** corrlib's forecasts follow the point-in-time S&P 500
+    (about 500 names a month, 734 different names over 2015-2026, 314 present all 138 months), so
+    the book trades a changing universe (`saf.risk.universe`, `run_backtest(universe=...)`). Columns
+    are every asset ever forecast; each decision day the book is solved over the *tradable* ones:
+    - **member** that day = in the forecast universe of the target month containing the day (known
+      at the previous month-end, so no look-ahead), and
+    - a **complete trailing window** (252 days, the loading window) of finite returns, so vols,
+      loadings and trailing correlations rest on a full window. A new listing waits a year; an
+      index entrant whose stock already traded does not wait (CRSP returns pre-date the join).
+    - **Leavers** (out of the index or the window) are closed at that day's rebalance; the cost is
+      charged and reported as `forced_turnover`. The optimizer's cost term covers the tradable set.
+    - **Delisting / halts:** a held asset with no return on t+1 earns 0 that day (the run counts
+      these in `n_no_return_next`; in the data only 58 of 1.4M member-days lack a return, 0.004%)
+      and drops out the next day. Its simulated
+      signal is made uninformative (alpha_true set to the cross-sectional mean), so eligibility
+      never depends on t+1 (no survivorship through the back door). Whether CRSP's `dlyret` already
+      contains the delisting return was not checked; if it does not, delisting losses are missed.
+    - **Vol state** is updated with 0 for a missing return; it is only read for assets with a full
+      window, where the zero-fill weight has decayed to nothing (half-life 15 days).
+    - **Error process:** the AR(1) state evolves for every asset; eta is standardized over the
+      tradable set each day.
+    - **Missing forecast pairs.** In 20 of 138 months, 1-13 of ~124k pairs are absent. The asset
+      with the most missing pairs is dropped from that month's forecast universe (repeatedly) rather
+      than inventing correlations; no month loses more than a handful of names.
+    - **Realized-correlation benchmark:** a one-month realized correlation of ~500 names is almost
+      never PSD (108 of 138 months were repaired, eigenvalue floor); it is a noisy hindsight
+      reference, not a bound. corrlib's own forecasts needed no repair.
+    A fixed survivor set (`--universe fixed`, `real_data.fixed_universe`: 310 names in every month
+    with complete returns) is kept for comparison; it is survivorship-biased. `--max-assets` takes a
+    reproducible random subset. Excess returns are `dlyret - rf` (FF daily), B-hat uses mktrf, smb,
+    hml and umd.
+21. **Eigenvalue floor on corrlib's forecasts (`--min-eig 0.1`).** corrlib projects its raw
+    pairwise forecasts onto valid correlation matrices with a floor of ~2e-6. Over the ~500-name
+    universe the smallest eigenvalue is below 1e-3 in 67% of Leg 2 months and 52% of BLT-lasso
+    months, with up to 65 (Leg 2) and 9 (BLT) such eigenvalues in a month (HAR's smallest is
+    0.045-0.48 across the 138 months, none near zero), so they carry directions with almost no
+    forecast variance. A minimum-variance optimizer is attracted to exactly those: as delivered,
+    portfolios built on Leg 2 / BLT realized 70% / 72% vol at gross leverage ~21 (HAR: 11.3%).
+    The alpha book is NOT affected: with the floor its bias ratio, vol and Sharpe are unchanged
+    (1.43, 11.5%, 1.31), because its positions follow alpha_hat under factor neutrality and the
+    leverage cap; its 1.43 comes from a daily covariance ~16% too low and serial correlation of the
+    book's P&L (paper, section "Where the gap comes from"). The floor is therefore a safeguard for
+    the book and a necessity for risk-minimising use. `floor_eigenvalues` clips each month's eigenvalues at `min_eig`
+    and restores the unit diagonal (`PITForecastCorrelation(min_eig=...)`, `n_floored` counts the
+    months changed). Sensitivity of the Leg 2 min-variance realized vol over 2015-2026 to the floor:
+    0 -> 70.3%, 0.02 -> 13.8%, 0.05 -> 12.4%, 0.1 -> 12.0%, 0.2 -> 11.8% (BLT-lasso: 71.9, 12.9, 12.0,
+    11.8, 11.7). The default 0.1 was fixed from the structure (HAR's matrices of this size
+    typically have a smallest eigenvalue of 0.2-0.5), not from the best row; the curve is flat above it,
+    but it was looked at on the same period it is evaluated on. The horse race keeps both versions
+    (`corrlib_<model>` floored, `corrlib_<model>_as_delivered`). Worth raising with corrlib: the
+    projection floor should be raised at the source.
+22. **Python.** The code runs on Python ≥ 3.10 with numpy, pandas and scipy only. Tested on
     Python 3.14 with numpy 2.4 and scipy 1.18.

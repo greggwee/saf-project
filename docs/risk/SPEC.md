@@ -186,6 +186,16 @@ days t = warmup … T−2. Each day:
 6. w_t = optimizer(α̂_t, Σ̂_t, w_{t−1}, B̂);
 7. P&L over t → t+1: gross = w_tᵀR_{t+1}, cost = tc‖w_t − w_{t−1}‖₁, net = gross − cost.
 
+**Changing universe (`universe` mask, DECISIONS 20).** With a point-in-time membership matrix the
+loop is unchanged except that steps 2–6 run over the *tradable* assets of day t: members with a
+complete 252-day return window (`saf.risk.universe.eligibility_matrix`). Positions in assets that
+stop being tradable are closed at that day's rebalance and charged as turnover (`forced_turnover`);
+a held asset with no return on t+1 earns 0 (`n_no_return_next`) and its simulated signal is
+uninformative. Correlation providers receive `assets=` (positions of the tradable assets) and
+`PITForecastCorrelation` returns the sub-matrix of that month's forecast, raising rather than
+falling back when an asset is not in it. With an all-True membership the result equals the fixed
+universe's.
+
 MUST (leakage): steps 1–3, 5 and 6 read only rows ≤ t; only step 4 and the P&L read row t+1.
 A test perturbs every row > t+1 and checks that w_t is unchanged.
 
@@ -229,9 +239,17 @@ Inputs from the team Drive `Data` folder, copied under `data/` (gitignored):
 `blt_lasso`, `leg2_no_regime`; `i`, `j` are PERMNOs; `target` is the realized correlation),
 `data/crsp/crsp_dsf_v2_YYYY.parquet` (2014 on, for the warm-up) and
 `data/ff/ff_factors_daily.parquet`. `python analysis/run_risk_book.py` (`make risk-book`) runs
-the book with `leg2_no_regime` as C_t on the fixed universe (DECISIONS 20) and races every
-model against trailing estimates and the realized correlation (hindsight). `--correlation`
-switches the book's C_t; `--start/--end` choose target months.
+the book with `leg2_no_regime` as C_t and races every model against trailing estimates and the
+realized correlation (hindsight).
+
+`--universe pit` (default) trades the point-in-time S&P 500: `monthly_correlations` builds each
+target month's (members, C) from the pair file (assets with a missing pair are dropped),
+`membership_matrix` turns them into the (T, N) membership mask, `pit_forecast_provider` serves C_t.
+`--universe fixed` keeps only the PERMNOs present in every month with complete returns (survivors).
+`--min-eig` (default 0.1, pit only) floors each month's eigenvalues first (DECISIONS 21); the horse
+race also shows the matrices as delivered. `--correlation` switches the book's C_t; `--start/--end`
+choose target months. The summary reports
+the tradable count per day, forced turnover and days a held stock had no return.
 
 ## Build order and tests
 
