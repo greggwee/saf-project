@@ -1,0 +1,11 @@
+# Bollerslev, Meddahi & Nyawa (2019) on the team's 15-minute grid (docs/denoising_spec.md §4.2).
+# n = 26 < 100: factor RCov (r'r pilot, plain sums, no pre-averaging) with K chosen daily by
+# Bai-Ng on the 15-minute returns. Fixes the rank deficiency of 26 returns for ~250 stocks
+# (problem C) and is PSD by construction.
+extends: wrds_15min_rcov.yaml
+name: wrds_15min_bmn
+realized:
+  estimator:
+    name: bmn_factor
+    params: {sync: native, n_factors: auto, k_max: 10, ic_sampling: native, preaverage: auto,
+             pilot: auto, min_obs: 10}

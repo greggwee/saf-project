@@ -1,0 +1,6 @@
+# Bollerslev, Meddahi & Nyawa (2019) on the point-in-time S&P 500 (see wrds_15min_rcov_pit.yaml
+# for the universe and wrds_15min_bmn.yaml for the estimator).
+extends: wrds_15min_bmn.yaml
+name: wrds_15min_bmn_pit
+data:
+  universe_rule: all

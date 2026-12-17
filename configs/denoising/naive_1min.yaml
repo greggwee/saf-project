@@ -1,0 +1,9 @@
+# Diagnostic: plain realized covariance on a 1-minute grid. Expected to be WORSE than the
+# 15-minute baseline because of microstructure noise and the Epps effect -- the problem the
+# denoised variants address.
+extends: blt_15min.yaml
+name: naive_1min
+realized:
+  estimator:
+    name: realized_cov
+    params: {sampling: 1min}

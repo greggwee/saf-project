@@ -28,6 +28,7 @@ saf/                  # shared Python package: the ONLY place reusable logic liv
   corrlib/            # the model stage: regimes, two legs, assembly, significance, rolling search
   risk/               # simulated alpha (target IC), D C D risk model, constrained book, validation
   report.py           # LaTeX tables for the paper and slides
+src/corrforecast/     # denoising pipeline: daily covariance matrices (docs/denoising_pipeline.md)
 data/                 # one subfolder per data source + the scripts that build them (see data/README.md)
   scripts/            # thin CLIs: pull_wrds.py, data_getter.py, modal_app.py, build_features.py, ...
   universe/           # committed: S&P 500 PIT identifier segments

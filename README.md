@@ -24,6 +24,14 @@ Data is never committed (WRDS / Databento licences). The built `features/` folde
 team Drive, so the model stage runs without WRDS access. See [data/README.md](data/README.md) for
 every dataset and how to rebuild it.
 
+## Denoising pipeline
+
+`src/corrforecast/` turns one day of intraday prices into one daily covariance matrix (plain
+realized covariance, QMLE or BMN), configured in `configs/denoising/`. The model stage uses the
+BMN port in `saf/denoise.py`, which the tests check against it. See
+[docs/denoising_pipeline.md](docs/denoising_pipeline.md) and the specification
+[docs/denoising_spec.md](docs/denoising_spec.md).
+
 ## Downstream evaluation stage
 
 The `feature/testing-stage-corrlib` integration adds four evaluations of saved
@@ -90,6 +98,7 @@ make modal-evaluate && make all
 | Folder | Contents |
 | --- | --- |
 | `saf/` | the shared library: universe, WRDS, grid, returns, realized measures, features, model inputs, `saf.corrlib` (model stage), `saf.risk` (simulated alpha and the risk-managed book), report tables |
+| `src/corrforecast/` | the denoising pipeline (daily covariance matrices), `configs/denoising/` |
 | `data/scripts/` | thin CLIs that pull and build the datasets |
 | `analysis/` | thin CLIs that run the model and write the tables of the paper and slides |
 | `docs/corrlib/` | model specification (`SPEC.md`), design decisions, model README |

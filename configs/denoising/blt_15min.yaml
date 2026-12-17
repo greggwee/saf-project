@@ -1,0 +1,26 @@
+# BLT (2026) baseline on the generic data contract (docs/data_contract.md): previous-tick
+# 15-minute midquote returns (26 per day) plus the overnight return, annualised by 252
+# (BLT eq. 1). Every other denoising config extends this one and states only what differs.
+name: blt_15min
+output_dir: artifacts
+
+data:
+  intraday: data/intraday/quotes          # tick-level NBBO midquotes (cleaned by the data team)
+  daily: data/daily.parquet
+  universe: null                          # or a file with `asset_id`; default = balanced panel
+  universe_rule: balanced
+  start: "2000-01-01"
+  end: "2020-12-31"
+  session_open: "09:30"
+  session_close: "16:00"
+
+realized:
+  estimator:
+    name: realized_cov
+    params: {sampling: 15min}
+  semicov_estimator:
+    name: realized_cov
+    params: {sampling: 15min}
+  include_overnight: true
+  annualization: 252
+  n_jobs: 1

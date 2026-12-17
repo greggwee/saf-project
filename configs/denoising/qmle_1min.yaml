@@ -1,0 +1,11 @@
+# AFX (2010) QMLE on a common 1-minute previous-tick grid (e.g. 1-minute bars). Coarser
+# synchronisation than pairwise refresh time, but the whole correlation matrix is solved in
+# one vectorised batch.
+extends: blt_15min.yaml
+name: qmle_1min
+data:
+  intraday: data/intraday/bars_1min
+realized:
+  estimator:
+    name: qmle_afx
+    params: {sync: 1min, variance_source: sync, min_obs: 50}

@@ -4,5 +4,8 @@
 -r requirements-model.txt
 -e .
 pytest>=8
+ruff>=0.4
+mypy>=1.8
+types-PyYAML
 modal>=1.0,<2            # data/scripts/modal_app.py
 databento>=0.89,<1       # data/scripts/fetch_sp500_pit_15m.py (alternative TAQ source)

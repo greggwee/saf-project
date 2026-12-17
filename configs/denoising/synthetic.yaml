@@ -1,0 +1,10 @@
+# Runs the denoising step on simulated data (create it first):
+#   corrforecast synthetic data/synthetic --n-assets 40 --end 2009-12-31
+#   corrforecast denoise configs/denoising/synthetic.yaml
+extends: blt_15min.yaml
+name: synthetic
+data:
+  intraday: data/synthetic/intraday
+  daily: data/synthetic/daily.parquet
+  start: "2001-01-01"
+  end: "2009-12-31"
