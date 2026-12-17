@@ -1,0 +1,69 @@
+% Standalone build of the risk-management section. Build: `make risk-paper` (regenerates the tables and
+% figures with analysis/make_risk_paper.py, then latexmk). The section itself is
+% sections/risk_management.tex, also includable in main.tex. Every number, table and figure comes from
+% code: tables/risk_*.tex and figures/risk_*.pdf (analysis/make_risk_paper.py) from the results of
+% analysis/run_risk_book.py and analysis/run_risk_floor_study.py. Never type a result here by hand.
+\documentclass[10pt]{article}
+\IfFileExists{neurips_2025.sty}{\usepackage[preprint]{neurips_2025}}{%
+  \usepackage[margin=1in]{geometry}\usepackage[round]{natbib}}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}  % scalable T1 fonts, needed by microtype on installs without cm-super
+\usepackage[hidelinks]{hyperref}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{amsmath,amsfonts,amssymb}
+\usepackage{microtype}
+\usepackage{xcolor}
+\usepackage{graphicx}
+\usepackage{enumitem}
+\setlist{nosep,leftmargin=*}
+\setlength{\textfloatsep}{8pt plus 2pt minus 2pt}
+\setlength{\abovedisplayskip}{4pt}\setlength{\belowdisplayskip}{4pt}
+
+% Generated inputs: a visible placeholder until make_risk_paper.py has run.
+\newcommand{\gentable}[1]{\IfFileExists{tables/#1.tex}{\input{tables/#1.tex}}%
+  {\fbox{\textcolor{red}{[tables/#1.tex not built yet: run \texttt{make risk-paper}]}}}}
+\newcommand{\genfigure}[2][\linewidth]{\IfFileExists{figures/#2.pdf}{\includegraphics[width=#1]{figures/#2.pdf}}%
+  {\fbox{\textcolor{red}{[figures/#2.pdf not built yet: run \texttt{make risk-paper}]}}}}
+\IfFileExists{tables/risk_numbers.tex}{\input{tables/risk_numbers.tex}}{}
+\newcommand{\res}[1]{\ifcsname saf:#1\endcsname\csname saf:#1\endcsname\else\textcolor{red}{[\detokenize{#1}]}\fi}
+
+\title{Hitting a Risk Target with Forecast Correlations: a Simulated-Alpha Market-Neutral Book on the S\&P~500}
+\author{SaF Project Team\\Statistical Aspects of Finance, Columbia University}
+\date{}
+
+\begin{document}
+\maketitle
+\vspace{-2.5em}
+\begin{abstract}
+We test whether monthly correlation forecasts for the S\&P~500 let a portfolio hit a risk target. A daily-rebalanced,
+dollar- and factor-neutral long--short book on the point-in-time index (\res{risk:ntrade:mean} stocks a day,
+\res{risk:start} to \res{risk:end}) is held at a $10\%$ volatility target inside a constrained Markowitz problem,
+with covariance $D_tC_tD_t$: the correlation forecast $C_t$ made at the previous month-end and fast lag-adjusted EWMA
+volatilities $D_t$. The alpha is simulated with a prescribed information coefficient that follows an
+Ornstein--Uhlenbeck process, so any gap between forecast and realized risk is the covariance's. Every constraint holds
+to machine precision, but realized volatility is \res{risk:vol}\% and the monthly bias ratio \res{risk:bias}. The gap
+factors into a daily covariance that is \res{risk:dailyover}\% too low and positive serial correlation of the book's
+P\&L that a monthly model built from daily risk does not see. We also find that the forecasts of the BLT lasso and of
+our local model tree are near-singular in most months: as delivered, minimum-variance portfolios built on them realize
+about $70\%$ volatility. Flooring their eigenvalues fixes this, but even then they do not beat the HAR benchmark in
+realized minimum-variance risk.
+\end{abstract}
+
+\input{sections/risk_management}
+
+\begin{thebibliography}{99}
+\bibitem[Bollerslev et~al.(2026)]{blt2026} T.~Bollerslev, S.~Z.~Li, Y.~Tang. Forecasting and managing correlation risks. \emph{Management Science}, 2026.
+\bibitem[Boyd et~al.(2011)]{boyd2011} S.~Boyd, N.~Parikh, E.~Chu, B.~Peleato, J.~Eckstein. Distributed optimization and statistical learning via the alternating direction method of multipliers. \emph{Foundations and Trends in Machine Learning}, 3(1):1--122, 2011.
+\bibitem[Carhart(1997)]{carhart1997} M.~M.~Carhart. On persistence in mutual fund performance. \emph{J.\ Finance}, 52(1):57--82, 1997.
+\bibitem[Clarke et~al.(2002)]{clarke2002} R.~Clarke, H.~de~Silva, S.~Thorley. Portfolio constraints and the fundamental law of active management. \emph{Financial Analysts Journal}, 58(5):48--66, 2002.
+\bibitem[Epps(1979)]{epps1979} T.~W.~Epps. Comovements in stock prices in the very short run. \emph{JASA}, 74(366):291--298, 1979.
+\bibitem[Fama and French(1993)]{ff1993} E.~F.~Fama, K.~R.~French. Common risk factors in the returns on stocks and bonds. \emph{J.\ Financial Economics}, 33(1):3--56, 1993.
+\bibitem[Grinold(1989)]{grinold1989} R.~C.~Grinold. The fundamental law of active management. \emph{J.\ Portfolio Management}, 15(3):30--37, 1989.
+\bibitem[Ledoit and Wolf(2004)]{lw2004} O.~Ledoit, M.~Wolf. Honey, I shrunk the sample covariance matrix. \emph{J.\ Portfolio Management}, 30(4):110--119, 2004.
+\bibitem[Markowitz(1952)]{markowitz1952} H.~Markowitz. Portfolio selection. \emph{J.\ Finance}, 7(1):77--91, 1952.
+\bibitem[Michaud(1989)]{michaud1989} R.~O.~Michaud. The Markowitz optimization enigma: is ``optimized'' optimal? \emph{Financial Analysts Journal}, 45(1):31--42, 1989.
+\bibitem[Uhlenbeck and Ornstein(1930)]{uhlenbeck1930} G.~E.~Uhlenbeck, L.~S.~Ornstein. On the theory of the Brownian motion. \emph{Physical Review}, 36(5):823--841, 1930.
+\end{thebibliography}
+\end{document}

@@ -1,0 +1,203 @@
+% Risk-management section (docs/risk/SPEC.md). Included by paper/risk.tex (standalone) and
+% includable in paper/main.tex with \input{sections/risk_management}. Every number is \res{risk:...}
+% (tables/risk_numbers.tex), every table \gentable{risk_...}, every figure \genfigure{risk_...};
+% all written by analysis/make_risk_paper.py from the runs of analysis/run_risk_book.py and
+% analysis/run_risk_floor_study.py. Never type a result here by hand.
+
+\section{Application: a risk-managed market-neutral book}\label{sec:risk}
+
+A correlation forecast is only useful if it lets a portfolio hit a risk target. We test this
+directly. We turn the monthly correlation forecasts of the previous sections into the covariance
+matrix of a daily-rebalanced, dollar- and factor-neutral long--short book on the point-in-time
+S\&P~500, hold the book at a $10\%$ annual volatility, and ask whether its realized volatility
+matches the forecast. The book needs an alpha. Because we have no real alpha model, we
+\emph{simulate} one with a prescribed, time-varying information coefficient (IC), so the experiment
+isolates the risk model: any gap between forecast and realized risk is due to the covariance, not to
+alpha luck. The code is the shared library \texttt{saf.risk}; its specification and every design
+decision are in \texttt{docs/risk/}.
+
+\subsection{Simulating an alpha with a target IC}\label{sec:risk-alpha}
+Let $t$ index trading days, $R_{i,t+1}$ be the excess return of stock $i$ over $t\to t+1$, and $\hat B$
+the loadings of the stocks on the Fama--French and momentum factors \citep{ff1993,carhart1997},
+estimated by OLS on the 252 days up to $t$ and re-estimated every 21 days. The \emph{true alpha} is the next day's factor-neutral
+return, which only the simulator may read,
+\begin{equation}\label{eq:risk-alpha}
+  \alpha^{\mathrm{true}}_{t,i} = R_{i,t+1}-\hat\beta_i^{\top}f_{t+1}.
+\end{equation}
+A perfect model has $\mathrm{IC}=1$ against it. We degrade it with persistent idiosyncratic error,
+\begin{equation}\label{eq:risk-score}
+  z_{t,i}=\mathrm{IC}_t\,\frac{\alpha^{\mathrm{true}}_{t,i}-\mu_t}{\sigma_{t+1}}+\sqrt{1-\mathrm{IC}_t^{2}}\;\eta_{i,t},
+\end{equation}
+with $\mu_t,\sigma_{t+1}$ the cross-sectional mean and standard deviation of $\alpha^{\mathrm{true}}_t$
+and $\eta_{i,t}$ standardised to mean $0$ and variance $1$ across the stocks traded that day. Then
+$z_t$ has unit variance and cross-sectional correlation $\mathrm{IC}_t$ with $\alpha^{\mathrm{true}}_t$
+in population. We keep the finite-sample ``luck'' of the realised IC, whose standard deviation
+$\sqrt{(1-\mathrm{IC}^2)/N}\approx0.045$ at $N=500$ exceeds the skill itself: forcing the daily IC to
+equal $\mathrm{IC}_t$ would make the book profitable almost every day. The error is an AR(1),
+$\tilde\eta_{i,t}=\phi\tilde\eta_{i,t-1}+\sqrt{1-\phi^2}\,\epsilon_{i,t}$ with $\phi=0.9$, so the signal
+inherits the persistence of real forecasts and the optimizer holds positions on persistent noise.
+
+The skill follows a discrete Ornstein--Uhlenbeck process \citep{uhlenbeck1930},
+\begin{equation}\label{eq:risk-ou}
+  \mathrm{IC}_{t+1}=\mu_{\mathrm{IC}}+e^{-\theta}(\mathrm{IC}_t-\mu_{\mathrm{IC}})+s\sqrt{1-e^{-2\theta}}\,\xi_{t+1},
+  \qquad \xi_{t+1}\overset{iid}{\sim}\mathcal N(0,1),
+\end{equation}
+fitted from a plausible interval $[\mathrm{IC}_{\min},\mathrm{IC}_{\max}]=[-0.04,0.08]$ read as
+$\mu_{\mathrm{IC}}\pm2.5\,s$, so $\mu_{\mathrm{IC}}=0.02$, $s=0.024$, and with mean-reversion
+$\theta=\ln2/\text{half-life}$ (10 days). Table~\ref{tab:risk-ic} gives the implied parameters.
+Using $s$ itself as the diffusion coefficient would make the stationary standard deviation almost
+three times too wide. The optimizer never sees $z_t$ as a return: the best forecast given the score is
+$\hat\alpha_{t,i}=\mathrm{IC}_t\,\hat\sigma_t\,z_{t,i}$, with $\hat\sigma_t$ an EWMA of the cross-sectional
+dispersion of past residual returns; feeding $\sigma_tz_{t,i}$ directly would be about $1/\mathrm{IC}$
+times too large and make the optimizer overconfident.
+
+\begin{table}[t]
+  \centering\caption{Ornstein--Uhlenbeck parameters implied by $[\mathrm{IC}_{\min},\mathrm{IC}_{\max}]=[-0.04,0.08]$
+  ($\mu_{\mathrm{IC}}=0.02$, $s=0.024$); $\sigma_{\mathrm{IC}}=s\sqrt{2\theta}$.}\label{tab:risk-ic}
+  \gentable{risk_ic_fit}
+\end{table}
+
+\subsection{Risk model and optimizer}\label{sec:risk-model}
+\textbf{Covariance.} The book is risk-managed with the monthly covariance
+$\hat\Sigma^{\mathrm{month}}_t=D_tC_tD_t$ and its daily share $\hat\Sigma^{\mathrm{daily}}_t=\hat\Sigma^{\mathrm{month}}_t/21$.
+The correlation $C_t$ is the monthly forecast of the previous sections, made at the previous month-end
+for the month containing day $t$; correlations do not scale with the horizon, only volatilities do. The
+volatilities $D_t=\mathrm{diag}(\sigma^{\mathrm{month}}_{i,t})$ are the fast part: a lag-adjusted EWMA
+with half-life $h=15$ days,
+\begin{equation}\label{eq:risk-vol}
+  (\sigma^{\mathrm{month}}_{i,t})^2=21\Bigl[\hat\gamma_{i,t}(0)+2\sum_{k=1}^{L}\bigl(1-\tfrac{k}{L+1}\bigr)\hat\gamma_{i,t}(k)\Bigr],\quad
+  \hat\gamma_{i,t}(k)=\frac{\sum_{s\le t}\delta^{t-s}r_{i,s}r_{i,s-k}}{\sum_{s\le t}\delta^{t-s}},
+\end{equation}
+$\delta=2^{-1/h}$, $L=3$, the bracket floored at $10\%$ of $\hat\gamma_{i,t}(0)$. The lag terms make this a monthly
+volatility rather than the daily one times $\sqrt{21}$: they pick up daily mean reversion and momentum. The
+correlations are slow, the volatilities fast, so that the volatility constraint can shrink the book within days of a
+volatility spike.
+
+\textbf{Book.} Each day we solve the Markowitz problem with a trading cost,
+\begin{equation}\label{eq:risk-opt}
+  \max_{w}\ \hat\alpha_t^{\top}w-\tfrac{\lambda}{2}w^{\top}\hat\Sigma^{\mathrm{daily}}_tw-\mathrm{tc}\,\lVert w-w_{t-1}\rVert_1
+  \quad\text{s.t.}\quad \mathbf 1^{\top}w=0,\ \ \hat B^{\top}w=0,\ \ \lVert w\rVert_1\le L,\ \
+  w^{\top}\hat\Sigma^{\mathrm{month}}_tw\le\sigma_{\mathrm{target}}^{2},
+\end{equation}
+with $\lambda=1$, $\mathrm{tc}=2$ bp per unit traded, leverage $L=4$ and $\sigma_{\mathrm{target}}=10\%/\sqrt{12}$ per month.
+The volatility target is a constraint of the problem and not a rescaling afterwards, which could break the
+leverage cap and would trade every time $\hat\Sigma_t$ moves without the cost term seeing it. The problem is a second-order
+cone program; we solve it by ADMM \citep{boyd2011}, splitting the cost and leverage ball from the volatility ball so that
+every step is closed form, and rescale the result by $\min(1,L/\lVert w\rVert_1,\sigma_{\mathrm{target}}/\sqrt{w^{\top}\hat\Sigma^{\mathrm{month}}_tw})$,
+which preserves neutrality and makes both limits hold exactly.
+
+\subsection{Data and protocol}\label{sec:risk-setup}
+The correlation forecasts are those of the previous sections for the \res{risk:months} target
+months 2015-01 to 2026-06: the HAR benchmark, the BLT lasso and Leg~2 (the local model
+tree, no regime). Returns are CRSP daily total returns less the risk-free rate, the factors are the four
+Fama--French/momentum factors. The universe is the \emph{point-in-time} S\&P~500: \res{risk:nassets} stocks
+are in the forecasts at some date, between \res{risk:ntrade:min} and \res{risk:ntrade:max} are tradable on a given
+day. A stock is tradable on day $t$ when it is in the forecast universe of the month containing $t$ (known at the
+previous month-end) and has a full year of returns, which new listings wait for and index entrants already have.
+A stock that leaves is sold at that day's rebalance and the cost is charged; one that is delisted while held earns
+zero for the missing day (\res{risk:noret} days in the sample) and drops out. No decision uses a return after $t$,
+except in the simulator's $\alpha^{\mathrm{true}}$ and the ledger. Stocks with a missing forecast pair in a month
+are left out of that month (no correlation is invented). The book is run for \res{risk:days} trading days.
+Reported volatility is the annualised standard deviation of daily returns net of costs.
+
+\subsection{Results}\label{sec:risk-results}
+\textbf{The constraints hold; the risk target is missed by a measurable margin.} Over \res{risk:days} days the book
+holds \res{risk:ntrade:mean} stocks on average, its net and factor exposures never exceed \res{risk:maxexp}, and
+the solver converges on \res{risk:converged}\% of days (on the other \res{risk:unconverged} the final rescaling still
+makes every constraint hold). The volatility constraint binds on \res{risk:volbind}\% of days and the leverage cap on
+\res{risk:levbind}\%, so on most days the optimizer believes it is at the target. It is not: realized volatility is
+\res{risk:vol}\% against \res{risk:target}\% (Table~\ref{tab:risk-book}, Figure~\ref{fig:risk-performance}), and the
+monthly bias ratio is \res{risk:bias}, outside its 95\% band [\res{risk:bias:low}, \res{risk:bias:high}] for
+\res{risk:bias:blocks} non-overlapping months. The shortfall is present in every year but one
+(Table~\ref{tab:risk-year}) and is not a stress effect: the bias is \res{risk:bias:calm} in calm months and
+\res{risk:bias:stress} in the \res{risk:bias:stress:blocks} stressed ones (the months with the highest market
+volatility; band [\res{risk:bias:stress:low}, \res{risk:bias:stress:high}]), so stress makes it no worse.
+
+\textbf{Where the gap comes from.} The monthly bias ratio factors almost exactly into a daily and a horizon part,
+$\res{risk:bias}\approx\res{risk:bias:daily}\times\sqrt{\res{risk:vr}}$. The daily covariance is about
+\res{risk:dailyover}\% too low (daily bias ratio \res{risk:bias:daily}). This is what error maximisation
+\citep{michaud1989} predicts: an optimizer that maximises $\hat\alpha^\top w$ under a risk budget leans on the stocks
+and directions whose risk is underestimated, and a 500-stock book has many to choose from; we have not isolated it
+further. The rest is serial dependence: the book's daily P\&L is positively autocorrelated (\res{risk:acf1} at one
+day, \res{risk:acf5} at five), so the variance of its 21-day sum is \res{risk:vr} times 21 daily variances. Our
+monthly risk model scales a daily covariance by 21 and its lag terms capture each stock's own autocorrelation
+(equation~\ref{eq:risk-vol}), but not the cross-autocorrelation of residual returns across stocks; a book with
+persistent positions is exposed to it, and we take it to be the likely source. It is not
+the drift of the simulated skill: the expected part $\hat\alpha^\top w$ explains only \res{risk:expshare}\% of the
+P\&L variance, and the bias of the surprise, P\&L minus $\hat\alpha^\top w$, is \res{risk:bias:surprise}.
+
+\textbf{Correlation forecasts must be well conditioned before an optimizer sees them.}\label{sec:risk-floor}
+corrlib makes every forecast a valid correlation matrix by projecting it with a small eigenvalue floor. For HAR this is
+harmless: its smallest eigenvalue ranges from \res{risk:eig:HAR:min} to \res{risk:eig:HAR:max}. The BLT lasso and Leg~2
+forecasts are much closer to singular: their smallest eigenvalue is below $10^{-3}$ in \res{risk:eig:blt_lasso:share}\%
+and \res{risk:eig:leg2_no_regime:share}\% of the months, with up to \res{risk:eig:leg2_no_regime:most} such eigenvalues in a
+Leg~2 month (Figure~\ref{fig:risk-floor}, left). These directions carry almost no forecast variance, and a
+minimum-variance portfolio finds them: built from the forecasts as delivered, its out-of-sample volatility is
+\res{risk:hr:leg2raw}\% for Leg~2 and \res{risk:hr:bltraw}\% for the BLT lasso at a gross leverage of about
+\res{risk:hrgross:leg2raw}, against \res{risk:hr:har}\% for HAR (Table~\ref{tab:risk-race}). Clipping each month's
+eigenvalues at $\lambda_{\min}$ and restoring the unit diagonal removes the problem (Table~\ref{tab:risk-floor},
+Figure~\ref{fig:risk-floor}, right): from $\lambda_{\min}=0.05$ on, the result hardly moves, and at our choice
+$\lambda_{\min}=\res{risk:floor}$, fixed from the structure of HAR's matrices rather than from this table,
+Leg~2 reaches \res{risk:hr:leg2}\% and the BLT lasso \res{risk:hr:blt}\%. Even floored, neither beats HAR
+(\res{risk:hr:har}\%) or a trailing 4-factor PCA correlation (\res{risk:hr:pca}\%): the forecasts' accuracy gains
+over HAR in Frobenius loss do not translate into lower minimum-variance risk. All structured estimates beat the
+unstructured ones by a wide margin (trailing sample \res{risk:hr:sample}\%, raw daily covariance
+\res{risk:hr:rawdaily}\%), and the target month's realized correlation, our hindsight reference, is worst
+(\res{risk:hr:hind}\%): a one-month realized correlation of 500 stocks is too noisy to invert. The alpha book, by
+contrast, does not change with the floor (Table~\ref{tab:risk-book}): its positions are driven by
+$\hat\alpha$ under factor neutrality and a leverage cap, not by the smallest eigenvalues, so the floor is a safeguard
+here, and a necessity for any risk-minimising use of the forecasts.
+
+\textbf{The simulated alpha behaves as the theory says.} The skill averages $\overline{\mathrm{IC}}=\res{risk:ic}$ and
+the transfer coefficient \citep{clarke2002} $\overline{\mathrm{TC}}=\res{risk:tc}$, so the fundamental law
+\citep{grinold1989} predicts an information ratio of $\overline{\mathrm{IC}}\sqrt{N\cdot252}\,\overline{\mathrm{TC}}=\res{risk:ir:expected}$.
+The book realizes \res{risk:ir:gross} before costs (\res{risk:ir:ratio} of the prediction, as expected when residual
+returns share structure and breadth is overstated) and a Sharpe ratio of \res{risk:sharpe:net} after trading costs of
+\res{risk:cost}\% a year, with a daily turnover of \res{risk:turn}. These numbers describe the simulator, not a
+tradeable strategy: the alpha is built from the next day's return.
+
+\begin{table}[t]
+  \centering\caption{The book over 2015--2026: risk targets and performance, with Leg~2 correlation forecasts as delivered
+  and with their eigenvalues floored.}\label{tab:risk-book}
+  \gentable{risk_book}
+\end{table}
+
+\begin{figure}[t]
+  \centering\genfigure{risk_performance}
+  \caption{Top: cumulative log return of the book. Bottom: 63-day realized volatility against the optimizer's
+  ex-ante volatility, which sits on the $10\%$ target because the volatility constraint binds on most days.}
+  \label{fig:risk-performance}
+\end{figure}
+
+\begin{table}[t]
+  \centering\caption{The book by calendar year.}\label{tab:risk-year}
+  \gentable{risk_by_year}
+\end{table}
+
+\begin{table}[t]
+  \centering\caption{Covariance horse race: out-of-sample volatility of minimum-variance portfolios, 2015--2026.}\label{tab:risk-race}
+  \gentable{risk_race}
+\end{table}
+
+\begin{table}[t]
+  \centering\caption{Minimum-variance realized volatility as the forecasts' eigenvalues are floored.}\label{tab:risk-floor}
+  \gentable{risk_floor}
+\end{table}
+
+\begin{figure}[t]
+  \centering\genfigure{risk_floor}
+  \caption{Left: smallest eigenvalue of each monthly correlation forecast over the tradable universe (log scale; the
+  dashed line is the floor $\lambda_{\min}=0.1$). Right: realized volatility of out-of-sample minimum-variance
+  portfolios as a function of the floor.}
+  \label{fig:risk-floor}
+\end{figure}
+
+\subsection{Limitations}\label{sec:risk-limits}
+The alpha is simulated, so the Sharpe ratios say nothing about a real strategy; the experiment is about risk. The
+monthly risk model ignores the cross-autocorrelation of residual returns, which explains most of the remaining bias; a
+portfolio-level correction, for example a variance ratio of the book's own past P\&L estimated ex ante, is the natural
+next step. Leavers and delistings are handled, but we did not check whether CRSP's daily return includes the delisting
+return; if not, delisting losses are missed. Trading costs are linear (2 bp), without market impact. The eigenvalue floor
+was set from the structure of the forecasts, but we looked at its effect on the same sample; the result is flat for any
+floor above $0.05$. Finally, the realized-correlation reference needed a positive semidefinite repair in most months, so
+it is a noisy hindsight benchmark, not an upper bound.

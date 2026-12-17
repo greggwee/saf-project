@@ -26,6 +26,7 @@ saf/                  # shared Python package: the ONLY place reusable logic liv
   pairs.py factor.py  # pair-month features (25 BLT features, FRC) and target;  folds.py: yearly folds
   model_inputs.py     # the feature panel in corrlib's input contract (split variables, daily HMM input)
   corrlib/            # the model stage: regimes, two legs, assembly, significance, rolling search
+  risk/               # simulated alpha (target IC), D C D risk model, constrained book, validation
   report.py           # LaTeX tables for the paper and slides
 data/                 # one subfolder per data source + the scripts that build them (see data/README.md)
   scripts/            # thin CLIs: pull_wrds.py, data_getter.py, modal_app.py, build_features.py, ...
@@ -34,7 +35,7 @@ data/                 # one subfolder per data source + the scripts that build t
   features/ model_inputs/           # built panels, gitignored (shared on the team Drive)
   meta/               # manifests, schemas, checks of the pulls, gitignored
 analysis/             # thin scripts: run the model, produce every table/figure of the paper and slides
-docs/                 # specifications (docs/corrlib/SPEC.md, DECISIONS.md)
+docs/                 # specifications (docs/corrlib/SPEC.md, docs/risk/SPEC.md, DECISIONS.md)
 notebooks/            # exploration only; import from saf/, never define reusable logic here
 tests/                # pytest tests for saf/ (tests/corrlib/ for saf.corrlib)
 paper/                # whitepaper sources (see section 3)

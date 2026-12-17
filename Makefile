@@ -7,9 +7,12 @@ RESULTS ?= results/corrlib_15min
 LEG1_RESULTS ?=
 # build_log.csv of the run's feature build, for the paper's pair-coverage numbers.
 BUILD_LOG ?=
+# Risk-management section: the headline run (eigenvalue-floored forecasts) and the same run as delivered.
+RISK_RUN ?= results/risk/full_pit_leg2_floor0.1_2015_2026_s0
+RISK_RAW_RUN ?= results/risk/full_pit_leg2_2015_2026_s0
 
 .PHONY: help install test features model-inputs model denoised hmm-diagnostics modal-inputs modal-fit modal-status \
-        modal-evaluate modal-get tables figures paper slides all clean
+        modal-evaluate modal-get risk-sim risk-book risk-paper tables figures paper slides all clean
 
 help:  ## list targets
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | sed 's/:.*##/\t/'
@@ -49,6 +52,16 @@ modal-status:  ## windows done on Modal
 modal-evaluate:  ## evaluation on Modal, then copy the results here
 	modal run analysis/modal_corrlib.py --stage evaluate --space $(SPACE) --hmm-inputs $(HMM_INPUTS)
 	modal volume get --force saf-model /results/corrlib_15min results/
+
+risk-sim:  ## simulated-alpha, risk-managed book on a synthetic market -> results/risk/ (docs/risk/SPEC.md)
+	$(PY) analysis/run_risk_simulation.py
+
+risk-book:  ## the same book on the point-in-time S&P 500 with corrlib's forecasts (data/forecasts_har_blt_leg2, crsp, ff)
+	$(PY) analysis/run_risk_book.py
+
+risk-paper:  ## risk-management section: tables and figures from $(RISK_RUN), then paper/risk.pdf
+	$(PY) analysis/make_risk_paper.py --run $(RISK_RUN) $(if $(RISK_RAW_RUN),--raw-run $(RISK_RAW_RUN))
+	latexmk -pdf -cd -interaction=nonstopmode paper/risk.tex
 
 tables:  ## paper/tables/*.tex from $(RESULTS)/
 	$(PY) analysis/make_tables.py --results $(RESULTS) $(if $(LEG1_RESULTS),--leg1-results $(LEG1_RESULTS)) $(if $(BUILD_LOG),--build-log $(BUILD_LOG))

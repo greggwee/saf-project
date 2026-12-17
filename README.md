@@ -89,10 +89,11 @@ make modal-evaluate && make all
 
 | Folder | Contents |
 | --- | --- |
-| `saf/` | the shared library: universe, WRDS, grid, returns, realized measures, features, model inputs, `saf.corrlib` (model stage), report tables |
+| `saf/` | the shared library: universe, WRDS, grid, returns, realized measures, features, model inputs, `saf.corrlib` (model stage), `saf.risk` (simulated alpha and the risk-managed book), report tables |
 | `data/scripts/` | thin CLIs that pull and build the datasets |
 | `analysis/` | thin CLIs that run the model and write the tables of the paper and slides |
 | `docs/corrlib/` | model specification (`SPEC.md`), design decisions, model README |
+| `docs/risk/` | risk-management specification (`SPEC.md`) and design decisions |
 | `paper/`, `slides/` | LaTeX sources; tables come from `analysis/make_tables.py` |
-| `tests/` | pytest on synthetic data (`tests/corrlib/` for the model) |
+| `tests/` | pytest on synthetic data (`tests/corrlib/` for the model, `tests/risk/` for `saf.risk`) |
 | `notebooks/` | exploration only |

@@ -6,6 +6,8 @@ Thin scripts that run the model stage and produce the tables and figures of the 
 | --- | --- |
 | `run_corrlib.py` | corrlib on `data/model_inputs/`, one rolling window at a time (`fit`), then one out-of-sample evaluation (`evaluate`) -> `results/corrlib_15min/` |
 | `modal_corrlib.py` | the same on Modal: model inputs once, one container per window in parallel, evaluation once |
+| `run_risk_simulation.py` | simulated alpha with a target IC -> risk-managed market-neutral book (vol target, leverage, neutrality) on a synthetic market, plus the risk-model validation -> `results/risk/<run>/` (`make risk-sim`, `docs/risk/SPEC.md`) |
+| `run_risk_book.py` | the same book on real data: corrlib forecasts as C_t, CRSP daily returns, FF factors, plus a covariance horse race of every corrlib model -> `results/risk/<run>/` (`make risk-book`, SPEC §9) |
 
 ## Full pipeline, 15-min, no denoised leg
 
