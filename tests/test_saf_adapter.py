@@ -12,7 +12,7 @@ from corrforecast.data.adapters.saf_pull import TAQ_COLUMNS, prepare
 from corrforecast.data.loaders import IntradayReader, load_denoise_inputs
 from corrforecast.data.synthetic import SyntheticSpec
 from corrforecast.realized.compute import compute_daily_matrices
-from saf_format import write_saf_layout
+from tests.saf_format import write_saf_layout
 
 
 @pytest.fixture(scope="module")

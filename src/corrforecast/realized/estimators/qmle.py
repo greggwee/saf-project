@@ -75,7 +75,7 @@ def qmle_batch(
     """
     z2 = np.atleast_2d(np.asarray(z2, dtype=float))
     m, n_max = z2.shape
-    n_arr = np.full(m, int(n)) if np.isscalar(n) else np.asarray(n, dtype=int)
+    n_arr = np.full(m, int(np.asarray(n).item())) if np.isscalar(n) else np.asarray(n, dtype=int)
     if np.any(n_arr < 2):
         raise ValueError("each series needs at least 2 returns")
     k = np.arange(1, n_max + 1)[None, :]

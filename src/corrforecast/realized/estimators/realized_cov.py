@@ -53,6 +53,7 @@ class RealizedCov(CovEstimator):
 
     def estimate(self, obs: DayObservations) -> DailyEstimate:
         valid = obs.n_obs() >= max(self.min_obs, 2)  # one price gives no return
+        r: np.ndarray
         if self.sampling == "refresh":
             idx = np.flatnonzero(valid)
             _, p = refresh_time_prices([obs.times[i] for i in idx], [obs.logp[i] for i in idx])

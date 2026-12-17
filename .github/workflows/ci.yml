@@ -12,7 +12,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
       - run: uv venv --python ${{ matrix.python-version }}
-      - run: uv pip install -e ".[dev]"
+      - run: uv pip install -e ".[dev,model,risk,evaluation,reports]"
       # lint/format the corrforecast package; saf/ and data/scripts follow repo_guidelines.md
       - run: .venv/bin/ruff check src
       - run: .venv/bin/ruff format --check src

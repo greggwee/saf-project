@@ -19,18 +19,26 @@ saf/                  # shared Python package: the ONLY place reusable logic liv
   universe.py         # S&P 500 PIT segments, monthly universe, symbol mapping (CRSP -> TAQ/Databento)
   wrds.py             # WRDS connection, ~/.pgpass handling, retrying SQL helper
   wrds_pull.py        # non-TAQ WRDS table specs + pull;  wrds_checks.py: checks on the pull
-  grid.py             # 15-min grid construction, midquote snapping, staleness checks
+  grid.py             # 15-min grid constants and construction, NYSE sessions
   returns.py          # intraday log returns, overnight returns, split/dividend adjustment
-  io.py               # parquet read/write, paths, dataset conventions
-  ...                 # analysis modules (realized measures, models, plots) as the project grows
+  realized.py         # daily return blocks, horizon / exponentially weighted realized correlations
+  characteristics.py  # monthly stock characteristics;  links.py: members, gvkey, GICS sector
+  pairs.py factor.py  # pair-month features (25 BLT features, FRC) and target;  folds.py: yearly folds
+  model_inputs.py     # the feature panel in corrlib's input contract (split variables, daily HMM input)
+  corrlib/            # the model stage: regimes, two legs, assembly, significance, rolling search
+  risk/               # simulated alpha (target IC), D C D risk model, constrained book, validation
+  report.py           # LaTeX tables for the paper and slides
+src/corrforecast/     # denoising pipeline: daily covariance matrices (docs/denoising_pipeline.md)
 data/                 # one subfolder per data source + the scripts that build them (see data/README.md)
-  scripts/            # thin CLIs: pull_wrds.py, data_getter.py, modal_app.py, build_sp500_pit_ids.py, ...
+  scripts/            # thin CLIs: pull_wrds.py, data_getter.py, modal_app.py, build_features.py, ...
   universe/           # committed: S&P 500 PIT identifier segments
   crsp/ compustat/ ff/ fred/ taq/   # pulled data, gitignored (licences)
+  features/ model_inputs/           # built panels, gitignored (shared on the team Drive)
   meta/               # manifests, schemas, checks of the pulls, gitignored
-analysis/             # thin scripts that produce every table/figure used in the paper and slides
+analysis/             # thin scripts: run the model, produce every table/figure of the paper and slides
+docs/                 # specifications (docs/corrlib/SPEC.md, docs/risk/SPEC.md, DECISIONS.md)
 notebooks/            # exploration only; import from saf/, never define reusable logic here
-tests/                # pytest tests for saf/
+tests/                # pytest tests for saf/ (tests/corrlib/ for saf.corrlib)
 paper/                # whitepaper sources (see section 3)
 slides/               # presentation sources (see section 3)
 ```
@@ -40,8 +48,10 @@ slides/               # presentation sources (see section 3)
 - **Shared logic goes in `saf/`.** If a function is (or could be) used by two scripts, notebooks or
   team members, it belongs in the package, not copied. Example: segment loading and CRSP symbol
   mapping live once in `saf/universe.py` and both ingestion scripts import them.
-- **Setup:** `pip install -e ".[dev]"` from the repo root makes `saf` importable from any script
-  or notebook; run tests with `pytest`. Modal jobs ship `saf/` in the image (`modal_app.py`).
+- **Setup:** `pip install -r requirements-dev.txt` from the repo root installs the pinned runtime
+  (`requirements.txt`: wrds 3.3.0 needs pandas 2.2.x) plus `saf` in editable mode, so it is
+  importable from any script or notebook; run tests with `pytest`. Modal jobs install
+  `requirements.txt` and ship `saf/` in the image (`modal_app.py`).
 - **Scripts are thin.** Entry points parse arguments, call `saf` functions, and write outputs.
   Use `argparse` and a `main()` guarded by `if __name__ == "__main__":`.
 - **Notebooks never hold the source of truth.** Anything worth keeping moves into `saf/` or
@@ -56,8 +66,8 @@ slides/               # presentation sources (see section 3)
   (WRDS/Databento licences); only small reference files such as
   `data/universe/sp500_pit_identifiers_segments.csv`. Document how to regenerate every dataset in
   `data/README.md`. Scripts default to these folders, so no path needs to be passed.
-- Python 3, `numpy`/`pandas`/`pyarrow`. Pin dependencies in `requirements.txt` (or
-  `pyproject.toml`) when adding one. Write new code, comments and docstrings in English.
+- Python 3, `numpy`/`pandas`/`pyarrow`. Add every new dependency to `requirements.txt` (runtime) or
+  `requirements-dev.txt` (tools), and keep `pyproject.toml` bounds in line. Write new code, comments and docstrings in English.
 - Add or update `pytest` tests in `tests/` for any `saf/` function with non-trivial logic
   (grid snapping, return computation, symbol mapping, overnight adjustment). Tests run on small
   synthetic data and must not require WRDS or Databento access.
@@ -103,3 +113,10 @@ See [data/README.md](data/README.md) for what each folder holds and which script
   midquotes on the 15-min grid plus overnight returns.
 - `data/scripts/fetch_sp500_pit_15m.py` -> `data/taq/databento_mid15m/`: alternative source,
   Databento EQUS.MINI `bbo-1m`.
+- `data/scripts/adjust_overnight.py` -> `data/taq/wrds_15min/adjusted/`: CRSP split/dividend
+  adjustment of the overnight returns.
+- `data/scripts/build_features.py` -> `data/features/`: pair-month panel (25 features, target,
+  characteristics, daily blocks).
+- `data/scripts/build_model_inputs.py` -> `data/model_inputs/`: corrlib's inputs from the features.
+- `analysis/run_corrlib.py` (+ `analysis/modal_corrlib.py` on Modal) -> `results/corrlib_15min/`,
+  then `analysis/make_tables.py` -> `paper/tables/`. `make help` lists every step.

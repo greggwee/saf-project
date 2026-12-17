@@ -10,6 +10,8 @@ yearly tables; ``meta/`` holds ``manifest.csv`` (file, rows, seconds, pulled_utc
 ``_schemas.txt``, ``README.md`` and the checks. Existing files are skipped, so an interrupted run
 resumes where it stopped.
 """
+from __future__ import annotations
+
 import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -52,10 +54,10 @@ class TableSpec:
     name: str
     lib: str
     table: str
-    columns: tuple = None
+    columns: tuple | None = None
     where: tuple = ()
-    date_col: str = None
-    start: str = None
+    date_col: str | None = None
+    start: str | None = None
     to_end: bool = False
     yearly: bool = False
     keys: tuple = ()

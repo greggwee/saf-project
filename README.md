@@ -1,107 +1,108 @@
-# SAF project: correlation forecasting with denoised realized covariances
+# SAF project: regime-aware forecasting of S&P 500 correlations
 
-Team project for Statistical Aspects of Finance. It replicates and extends Bollerslev, Li & Tang
-(2026), *Forecasting and Managing Correlation Risks* (BLT; `Bollerslev.pdf`), on 15-minute NBBO
-midquotes of the point-in-time S&P 500. Engineering rules: [repo_guidelines.md](repo_guidelines.md).
+Team project for Statistical Aspects of Finance (Columbia). We replicate and extend
+Bollerslev, Li & Tang (Management Science 2026, `Bollerslev.pdf`): next-month realized
+correlations of every pair of the point-in-time S&P 500, from 15-minute NBBO midquote returns
+plus an overnight return, forecast with a regime-aware two-leg model.
 
-This branch holds the **denoising pipeline**: one trading day of intraday prices in, one daily
-covariance matrix out, for every day of the sample. These daily matrices are the input of every
-later stage (features, forecasting models, evaluation, applications). The method is specified in
-[docs/denoising_spec.md](docs/denoising_spec.md), the source of truth for this code.
+How the repo is organised and how we work (branches, commits, PRs, paper as code):
+[repo_guidelines.md](repo_guidelines.md).
+
+## Pipeline
 
 ```
-intraday prices ─► estimator (one day) ─► + overnight, ×252 ─► daily store ─► features ─► models
-                   realized_cov | qmle_afx | bmn_factor          artifacts/<run>/daily/
+WRDS TAQ + CRSP/Compustat/FF ──► data/taq, data/crsp, ...        data/scripts/data_getter.py, pull_wrds.py
+   15-min grid + overnight     ──► data/taq/wrds_15min/adjusted   data/scripts/adjust_overnight.py
+   pair-month features         ──► data/features/                 data/scripts/build_features.py
+   corrlib inputs              ──► data/model_inputs/             data/scripts/build_model_inputs.py
+   model, per rolling window   ──► results/corrlib_15min/         analysis/run_corrlib.py | modal_corrlib.py
+   tables                      ──► paper/tables/                  analysis/make_tables.py
+   whitepaper, slides          ──► paper/final.pdf, slides/       make paper, make slides
 ```
 
-| Estimator | Paper | Addresses |
-|---|---|---|
-| `realized_cov` | BLT eq. (1), the baseline | none (plain realized covariance) |
-| `qmle_afx` | Aït-Sahalia, Fan & Xiu (2010) | microstructure noise, asynchronous quotes |
-| `bmn_factor` | Bollerslev, Meddahi & Nyawa (2019) | noise, asynchronicity, few returns for many stocks |
+Data is never committed (WRDS / Databento licences). The built `features/` folder is shared on the
+team Drive, so the model stage runs without WRDS access. See [data/README.md](data/README.md) for
+every dataset and how to rebuild it.
+
+## Denoising pipeline
+
+`src/corrforecast/` turns one day of intraday prices into one daily covariance matrix (plain
+realized covariance, QMLE or BMN), configured in `configs/denoising/`. The model stage uses the
+BMN port in `saf/denoise.py`, which the tests check against it. See
+[docs/denoising_pipeline.md](docs/denoising_pipeline.md) and the specification
+[docs/denoising_spec.md](docs/denoising_spec.md).
+
+## Downstream evaluation stage
+
+The `feature/testing-stage-corrlib` integration adds four evaluations of saved
+corrlib forecasts: correlation accuracy, equity-premium forecasting, SPY/cash
+allocation and long-only global minimum variance portfolios. See
+[the run guide](docs/evaluation.md), [per-section specification](docs/evaluation_handoff.md)
+and [validation record](docs/evaluation_validation.md).
+For the actual eight-stock forecast comparison and remaining HAR handoff, see the
+[shared forecast handoff and actual-model example](docs/shared_run_handoff.md).
+
+`pip install -r requirements-evaluation.txt` installs the evaluation/report tools
+without model-training dependencies. `python -m saf.evaluation.cli --help` shows
+how to connect forecast archives and independent stock/market return files.
+The exporter saves benchmarks alongside the selected model. The shared-run
+example evaluates actual corrlib forecasts against explicit historical persistence.
+The separate price-only example retains labelled placeholder forecasts.
+
+Additional research evaluates maximum diversification, a common momentum signal
+with a tracking-risk limit, and equal-weight volatility targeting. The
+[strategy guide](docs/correlation_strategy_guide.md) specifies inputs, outputs and
+commands; the [frozen protocol](docs/correlation_strategy_research.md) and
+[results](docs/correlation_strategy_results.md) preserve the development search
+and unfavorable comparisons. A separately frozen native-return supplement
+checks source consistency and January-June 2026 without changing the strategy.
+
+A second [robust allocation study](docs/robust_strategy_guide.md) adds effective-
+holding constraints, equal-risk budgeting, equal-weight anchoring, target
+smoothing, EWMA volatility and a Ledoit-Wolf correlation control. It uses one
+continuous ledger and explicitly labels all reused history exploratory. The
+[round-two protocol](docs/robust_strategy_protocol.md) preserves the fixed rules.
 
 ## Setup
 
 ```bash
-uv venv && source .venv/bin/activate        # Windows: .venv\Scripts\activate
-uv pip install -e ".[dev]"
-pytest -q
+pip install -r requirements-dev.txt     # saf (editable) + model extras + pytest, modal
+make test                               # every test, synthetic data only (~2 min)
 ```
 
-## Run the denoising step on the team's data
+macOS: LightGBM needs OpenMP (`brew install libomp`). LaTeX (`latexmk`) is needed for
+`make paper` / `make slides`.
 
-The WRDS TAQ 15-minute grid goes in `data/taq/wrds_15min/adjusted/YYYY-MM.parquet`
-(`data/scripts/data_getter.py`, then `data/scripts/adjust_overnight.py`, see
-[data/README.md](data/README.md)). Nothing else is needed: the calendar, the universe and the
-overnight returns (`ret_overnight_adj`, adjusted for splits and dividends) are read from the
-same files. With only `with_overnight/`, override `data.intraday` and set
-`data.overnight_column: ret_overnight_raw` (spec §1.2).
+## Running the model (15-min grid)
+
+Put the Drive `features/` folder in `data/features/`, then locally:
 
 ```bash
-corrforecast validate configs/denoising/wrds_15min_bmn.yaml    # 244 stocks, 4651 days
-corrforecast denoise configs/denoising/wrds_15min_rcov.yaml    # BLT baseline
-corrforecast denoise configs/denoising/wrds_15min_bmn.yaml --n-jobs 4
-corrforecast denoise configs/denoising/wrds_15min_qmle.yaml --n-jobs 4
-corrforecast denoise configs/denoising/wrds_15min_rcov_pit.yaml --n-jobs 4  # point-in-time S&P 500
-corrforecast denoise configs/denoising/wrds_15min_bmn_pit.yaml --n-jobs 4
+make model-inputs        # data/features -> data/model_inputs
+make model               # every window, then the evaluation (SPACE=fast by default)
+make all                 # tables, paper, slides
 ```
 
-Each run writes `artifacts/<name>/daily/` (spec §2.2): `assets.npy`, `dates/<year>.npy`,
-`cov/<year>.npy` and `semicov/<year>.npy` (float32 `[days, N, N]`, annualised, overnight
-included), `diagnostics/<year>.parquet` and `meta.json`. Years already written are skipped, so
-an interrupted run resumes; `--overwrite` recomputes them. Reading a run:
+or on Modal, one container per rolling window (see [analysis/README.md](analysis/README.md)):
 
-```python
-from corrforecast.realized.psd import cov_to_corr
-from corrforecast.realized.store import DailyMatrixStore
-
-store = DailyMatrixStore("artifacts/wrds_15min_bmn/daily")
-dates, cov = store.load("cov")          # (n_days, N, N); rows/columns follow store.assets (PERMNO)
-corr = cov_to_corr(cov)                 # daily correlation matrices
-diag = store.load_diagnostics([2020])   # per (date, asset_id): n_returns, n_factors, ...
+```bash
+modal volume create saf-model && modal volume put saf-model data/features /features
+make modal-inputs && make modal-fit      # then `make modal-status` until every window is done
+make modal-evaluate && make all
 ```
 
-On the 15-minute grid (26 returns a day) QMLE is a check that should match RCov, not an
-improvement, and BMN acts as a factor-structured RCov (spec §4–5). The noise corrections pay
-off on finer input: `wrds_1min_qmle.yaml` and `wrds_1min_bmn.yaml` read the 1-minute grid from
-`data_getter.py --freq 1min`.
-
-With CRSP pulled (`data/scripts/pull_wrds.py`), `corrforecast prepare-saf` builds
-`data/processed/daily.parquet`; set `data.daily` to it for dividend-adjusted overnight returns
-and daily index membership (spec §1.2).
-
-## Configs (`configs/denoising/`)
-
-| config | purpose |
-|---|---|
-| `wrds_15min_rcov.yaml` | BLT baseline on the team's TAQ grid, balanced panel 2008–2026 |
-| `wrds_15min_qmle.yaml`, `wrds_15min_bmn.yaml` | QMLE and BMN on the same grid |
-| `wrds_15min_rcov_pit.yaml`, `wrds_15min_bmn_pit.yaml` | baseline and BMN on the point-in-time S&P 500 (every member, N ~ 900 over 2008–2026, ~30 GB per run): the universe of the feature panel |
-| `wrds_1min_qmle.yaml`, `wrds_1min_bmn.yaml` | QMLE and BMN on the 1-minute grid |
-| `databento_15min_rcov.yaml` | baseline on the Databento alternative source |
-| `blt_15min.yaml` | baseline on the generic data contract ([docs/data_contract.md](docs/data_contract.md)) |
-| `naive_1min.yaml`, `qmle_tick.yaml`, `bmn_tick.yaml`, `qmle_1min.yaml`, `bmn_1min.yaml` | variants on the generic contract (tick quotes, 1-min bars) |
-| `synthetic.yaml` | simulated data: `corrforecast synthetic data/synthetic` first |
-
-A config may start with `extends: other.yaml` and state only what differs.
+`make help` lists every target.
 
 ## Layout
 
-```
-saf/                      team shared library: universe, WRDS pulls and checks
-data/                     data pulls by source, see data/README.md (pulled data is gitignored)
-src/corrforecast/
-  config.py               DenoiseConfig: data + realized sections of a run (YAML with `extends`)
-  data/                   data contract (schemas), loaders, saf_pull adapter, synthetic data
-  realized/               sampling, estimators/, compute.py (the step), store.py (daily store)
-  pipeline/cli.py         corrforecast denoise | validate | prepare-saf | synthetic
-configs/denoising/        run configs
-docs/                     denoising_spec.md (source of truth), data_contract.md
-tests/                    pytest, synthetic data only
-```
-
-## Development
-
-```bash
-ruff check src && ruff format --check src && mypy src && pytest -q
-```
+| Folder | Contents |
+| --- | --- |
+| `saf/` | the shared library: universe, WRDS, grid, returns, realized measures, features, model inputs, `saf.corrlib` (model stage), `saf.risk` (simulated alpha and the risk-managed book), report tables |
+| `src/corrforecast/` | the denoising pipeline (daily covariance matrices), `configs/denoising/` |
+| `data/scripts/` | thin CLIs that pull and build the datasets |
+| `analysis/` | thin CLIs that run the model and write the tables of the paper and slides |
+| `docs/corrlib/` | model specification (`SPEC.md`), design decisions, model README |
+| `docs/risk/` | risk-management specification (`SPEC.md`) and design decisions |
+| `paper/`, `slides/` | LaTeX sources; tables come from `analysis/make_tables.py` |
+| `tests/` | pytest on synthetic data (`tests/corrlib/` for the model, `tests/risk/` for `saf.risk`) |
+| `notebooks/` | exploration only |

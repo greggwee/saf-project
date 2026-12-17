@@ -1,33 +1,33 @@
 #!/usr/bin/env python3
 """
-Grille 15 min de midquotes pour l'univers S&P 500 point-in-time (Databento EQUS.MINI, bbo-1m).
+15-min midquote grid for the point-in-time S&P 500 universe (Databento EQUS.MINI, bbo-1m).
 
-Approche Bollerslev, Li & Tang (Management Science 2026) : rendements 15 min calculés sur
-le MIDQUOTE (pas sur les prix de transaction), 27 points par jour 09:30 -> 16:00 ET
-(26 rendements intrajournaliers) + un rendement overnight (16:00 veille -> 09:30).
+Bollerslev, Li & Tang (Management Science 2026) approach: 15-min returns computed on the
+MIDQUOTE (not on trade prices), 27 points per day 09:30 -> 16:00 ET (26 intraday returns)
++ one overnight return (previous 16:00 -> 09:30).
 
-Entrée
-  sp500_pit_identifiers_segments.csv : une ligne = PERMNO x période où le titre est membre
-  et où ticker/CUSIP sont stables, donc le symbole est pris AS-OF. Aucun filtre de nom
-  (share code, prix, nombre de transactions) n'est appliqué ici.
+Input
+  sp500_pit_identifiers_segments.csv: one row = PERMNO x period in which the stock is a member
+  and its ticker/CUSIP are stable, so the symbol is taken AS-OF. No name filter
+  (share code, price, number of trades) is applied here.
 
-Sortie (un parquet par PERMNO dans --out)
-  Colonnes brutes Databento : ts_recv, ts_event, instrument_id, symbol (= symbol_used),
+Output (one parquet per PERMNO in --out)
+  Raw Databento columns: ts_recv, ts_event, instrument_id, symbol (= symbol_used),
   bid_px_00, ask_px_00, bid_sz_00, ask_sz_00, price, size, side
   + permno, symbol_requested, date, grid_time (ET), mid, spread, crossed, stale_sec,
-    ret_15m (log), ret_overnight_raw (log, NON ajusté), gvkey, cusip8
-  --keep-raw écrit aussi le bbo-1m complet dans --out/raw/.
+    ret_15m (log), ret_overnight_raw (log, NOT adjusted), gvkey, cusip8
+  --keep-raw also writes the full bbo-1m to --out/raw/.
 
 Usage
   export DATABENTO_API_KEY=db-xxxxxxxx
   pip install databento pandas pyarrow
-  # défauts : --segments data/universe/sp500_pit_identifiers_segments.csv, --out data/taq/databento_mid15m
+  # defaults: --segments data/universe/sp500_pit_identifiers_segments.csv, --out data/taq/databento_mid15m
   python data/scripts/fetch_sp500_pit_15m.py --dry-run
   python data/scripts/fetch_sp500_pit_15m.py --limit 5
   python data/scripts/fetch_sp500_pit_15m.py
 
-Points à vérifier avant le run complet : voir la liste fournie avec le script
-(sémantique du bbo-1m, date de début, BBO incluant les odd lots, demi-séances, etc.).
+Check before the full run: see the list provided with the script
+(bbo-1m semantics, start date, BBO including odd lots, half days, etc.).
 """
 import argparse
 import os
@@ -40,7 +40,7 @@ import pandas as pd
 
 from saf.universe import clip_segments, databento_candidates, load_segments
 
-DATA_DIR = Path(__file__).resolve().parents[1]                     # dossier data/ du repo
+DATA_DIR = Path(__file__).resolve().parents[1]                     # the repo's data/ folder
 NY = "America/New_York"
 SCHEMA = "bbo-1m"
 RAW_COLS = ["ts_recv", "ts_event", "instrument_id", "symbol",
@@ -48,7 +48,7 @@ RAW_COLS = ["ts_recv", "ts_event", "instrument_id", "symbol",
 
 
 def load_dotenv(path=Path(__file__).with_name(".env")):
-    """Lit KEY=VALUE depuis .env (à côté du script) sans écraser l'environnement."""
+    """Read KEY=VALUE from .env (next to the script) without overriding the environment."""
     if path.exists():
         for line in path.read_text().splitlines():
             line = line.strip()
@@ -61,22 +61,22 @@ def parse_args():
     p = argparse.ArgumentParser()
     p.add_argument("--segments", default=str(DATA_DIR / "universe" / "sp500_pit_identifiers_segments.csv"))
     p.add_argument("--dataset", default="EQUS.MINI")
-    p.add_argument("--start", default=None, help="YYYY-MM-DD, défaut = début du dataset")
-    p.add_argument("--end", default=None, help="YYYY-MM-DD inclus, défaut = fin du dataset")
+    p.add_argument("--start", default=None, help="YYYY-MM-DD, default = start of the dataset")
+    p.add_argument("--end", default=None, help="YYYY-MM-DD inclusive, default = end of the dataset")
     p.add_argument("--out", default=str(DATA_DIR / "taq" / "databento_mid15m"))
     p.add_argument("--freq", default="15min")
     p.add_argument("--max-stale", type=float, default=300,
-                   help="secondes : au-delà, la cotation est jugée périmée -> mid = NaN")
-    p.add_argument("--keep-raw", action="store_true", help="sauver aussi le bbo-1m complet")
-    p.add_argument("--dry-run", action="store_true", help="estime le coût sans télécharger")
-    p.add_argument("--limit", type=int, default=None, help="limiter à N PERMNO (test)")
+                   help="seconds: beyond this the quote is stale -> mid = NaN")
+    p.add_argument("--keep-raw", action="store_true", help="also save the full bbo-1m")
+    p.add_argument("--dry-run", action="store_true", help="estimate the cost without downloading")
+    p.add_argument("--limit", type=int, default=None, help="limit to N PERMNOs (test)")
     p.add_argument("--sleep", type=float, default=0.2)
     p.add_argument("--retries", type=int, default=3)
     return p.parse_args()
 
 
 def year_chunks(start, end):
-    """Découpe [start, end) en tranches annuelles (mémoire + reprise sur erreur)."""
+    """Split [start, end) into yearly chunks (memory + resume on error)."""
     cur = start
     while cur < end:
         nxt = min(pd.Timestamp(year=cur.year + 1, month=1, day=1), end)
@@ -84,19 +84,19 @@ def year_chunks(start, end):
         cur = nxt
 
 
-# ---------------------------------------------------------------- téléchargement
+# ---------------------------------------------------------------- download
 def fetch_bbo(client, dataset, symbol, start, end, retries, sleep):
     for k in range(retries):
         try:
             data = client.timeseries.get_range(
                 dataset=dataset, symbols=[symbol], stype_in="raw_symbol", schema=SCHEMA,
-                # bornes à minuit ET (pas UTC) : sinon la fenêtre commence à 19:00/20:00 ET
-                # la veille et crée une fausse séance vide qui écrase la vraie au raccord.
+                # bounds at midnight ET (not UTC): otherwise the window starts at 19:00/20:00 ET
+                # the day before and creates a fake empty session that overwrites the real one.
                 start=pd.Timestamp(start.date(), tz=NY).isoformat(),
                 end=pd.Timestamp(end.date(), tz=NY).isoformat())
             try:
                 df = data.to_df(price_type="float", map_symbols=True)
-            except TypeError:                     # anciennes versions du client
+            except TypeError:                     # older client versions
                 df = data.to_df()
             return df.reset_index()
         except Exception as e:
@@ -109,12 +109,12 @@ def fetch_bbo(client, dataset, symbol, start, end, retries, sleep):
     return pd.DataFrame()
 
 
-# ---------------------------------------------------------------- grille 15 min
+# ---------------------------------------------------------------- 15-min grid
 def snap_grid(raw, freq, max_stale):
-    """bbo-1m brut -> une ligne par point de grille 09:30..16:00 ET.
+    """Raw bbo-1m -> one row per grid point 09:30..16:00 ET.
 
-    09:30 : première cotation à partir de l'ouverture (évite la cotation de pré-ouverture).
-    Autres points : dernière cotation <= point de grille.
+    09:30: first quote from the open (avoids the pre-open quote).
+    Other points: last quote <= grid point.
     """
     if raw.empty:
         return raw
@@ -123,8 +123,8 @@ def snap_grid(raw, freq, max_stale):
         raw[c] = pd.to_datetime(raw[c], utc=True)
     raw = raw.sort_values("ts_recv")
     raw["_t"] = raw["ts_recv"].dt.tz_convert(NY)
-    # séances = jours avec au moins une cotation pendant 09:30-16:00 ET
-    # (exclut les jours ne contenant que du pré/post-marché, ex. bord de fenêtre)
+    # sessions = days with at least one quote during 09:30-16:00 ET
+    # (excludes days with only pre/post-market quotes, e.g. at the window edge)
     hm = raw["_t"].dt.hour * 60 + raw["_t"].dt.minute
     days = raw.loc[(hm >= 570) & (hm <= 960), "_t"].dt.normalize().unique()
 
@@ -151,13 +151,13 @@ def snap_grid(raw, freq, max_stale):
 
 
 def add_returns(df):
-    """ret_15m dans la journée ; ret_overnight_raw sur la ligne 09:30 (non ajusté des OST)."""
+    """ret_15m within the day; ret_overnight_raw on the 09:30 row (not adjusted for corporate actions)."""
     df = df.sort_values("grid_time").reset_index(drop=True)
     lm = np.log(df["mid"])
     df["ret_15m"] = lm.groupby(df["date"]).diff()
     is_open = df["grid_time"].dt.strftime("%H:%M") == "09:30"
     is_close = df["grid_time"].dt.strftime("%H:%M") == "16:00"
-    # clôture (16:00) de la séance précédente, rattachée à la séance suivante
+    # close (16:00) of the previous session, attached to the next session
     closes = df.loc[is_close, ["date"]].assign(c=lm[is_close]).drop_duplicates("date", keep="last")
     closes["next_date"] = closes["date"].shift(-1)
     m = dict(zip(closes["next_date"], closes["c"]))
@@ -172,7 +172,7 @@ def main():
     load_dotenv()
     key = os.environ.get("DATABENTO_API_KEY")
     if not key:
-        sys.exit("DATABENTO_API_KEY manquant")
+        sys.exit("DATABENTO_API_KEY missing")
     client = db.Historical(key)
 
     rng = client.metadata.get_dataset_range(dataset=a.dataset)
@@ -180,7 +180,7 @@ def main():
     ds_lo, ds_hi = norm(rng["start"]), norm(rng["end"])
     lo = max(ds_lo, pd.Timestamp(a.start)) if a.start else ds_lo
     hi = min(ds_hi, pd.Timestamp(a.end) + pd.Timedelta(days=1)) if a.end else ds_hi
-    print(f"{a.dataset} {SCHEMA}: disponible {ds_lo.date()} -> {ds_hi.date()} ; fenêtre {lo.date()} -> {hi.date()}")
+    print(f"{a.dataset} {SCHEMA}: available {ds_lo.date()} -> {ds_hi.date()}; window {lo.date()} -> {hi.date()}")
 
     seg = clip_segments(load_segments(a.segments), lo, hi)
     permnos = seg["permno"].unique()
@@ -205,10 +205,10 @@ def main():
                                                   end=r.req_end.date().isoformat())
             except Exception as e:
                 issues.append((r.permno, sym, r.req_start.date(), r.req_end.date(), str(e)[:150]))
-        print(f"Coût estimé {SCHEMA}: ${total:,.2f}")
+        print(f"Estimated cost {SCHEMA}: ${total:,.2f}")
         if issues:
             pd.DataFrame(issues, columns=["permno", "symbol", "start", "end", "error"]).to_csv(out_dir / "unresolved.csv", index=False)
-            print(f"{len(issues)} segments non estimables -> {out_dir/'unresolved.csv'}")
+            print(f"{len(issues)} segments could not be priced -> {out_dir/'unresolved.csv'}")
         return
 
     for n, (permno, g) in enumerate(seg.groupby("permno"), 1):
@@ -250,14 +250,14 @@ def main():
             res.to_parquet(f, index=False)
             if a.keep_raw:
                 pd.concat(raws, ignore_index=True).to_parquet(out_dir / "raw" / f"{permno}.parquet", index=False)
-            print(f"[{n}/{len(permnos)}] {permno}: {res['date'].nunique()} jours, "
-                  f"mid manquant {res['mid'].isna().mean():.1%}")
+            print(f"[{n}/{len(permnos)}] {permno}: {res['date'].nunique()} days, "
+                  f"mid missing {res['mid'].isna().mean():.1%}")
         else:
-            print(f"[{n}/{len(permnos)}] {permno}: aucune donnée")
+            print(f"[{n}/{len(permnos)}] {permno}: no data")
 
     if issues:
         pd.DataFrame(issues, columns=["permno", "symbol", "start", "end", "error"]).to_csv(out_dir / "unresolved.csv", index=False)
-        print(f"{len(issues)} problèmes -> {out_dir/'unresolved.csv'}")
+        print(f"{len(issues)} issues -> {out_dir/'unresolved.csv'}")
 
 
 if __name__ == "__main__":

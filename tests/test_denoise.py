@@ -1,136 +1,147 @@
-"""The denoising step end to end on synthetic data that satisfies the data contract."""
-
-import json
-from pathlib import Path
-
+"""Denoised daily matrices from the return blocks (saf.denoise): BMN port, rcov parity, windows."""
 import numpy as np
 import pandas as pd
-import pytest
-import yaml
 
-from conftest import make_config
-from corrforecast.pipeline.cli import main
-from corrforecast.realized.compute import compute_daily_matrices
-from corrforecast.realized.psd import cov_to_corr
-from corrforecast.realized.store import DailyMatrixStore
+from saf.denoise import (DenoisedBlock, DenoisedSource, bai_ng_n_factors, bmn_covariance, denoise_block,
+                         denoised_features, denoise_day, semicov_block)
+from saf.realized import ANNUALIZATION, Window, daily_block
+from tests.test_realized import synthetic_month
 
 
-@pytest.fixture(scope="module")
-def baseline_store(synthetic_dir: Path, tmp_path_factory: pytest.TempPathFactory):
-    cfg = make_config(synthetic_dir, tmp_path_factory.mktemp("runs"))
-    return compute_daily_matrices(cfg)
+def _reference_bmn(r, k_max=10, floor=1e-12):
+    """corrforecast bmn_factor, 15-min path (bai_ng_n_factors + bmn_covariance, pilot rcov, no
+    pre-averaging), copied from branch feature/denoising-pit for parity."""
+    T, p = r.shape
+    km = int(min(k_max, p - 1, T - 1))
+    eig = np.sort(np.linalg.eigvalsh(r.T @ r))[::-1]
+    total = eig.sum()
+    pen = (p + T) / (p * T) * np.log(p * T / (p + T))
+    K = int(np.argmin([np.log(max((total - eig[:k].sum()) / (p * T), 1e-300)) + k * pen
+                       for k in range(1, km + 1)]) + 1) if km >= 1 else 1
+    K = max(1, min(K, k_max, T - 1, p - 1))
+    pil = r.T @ r
+    w, V = np.linalg.eigh(0.5 * (pil + pil.T))
+    W = V[:, np.argsort(w)[::-1][:K]]
+    f = r @ W / p
+    pf, cross = np.sum(f ** 2, axis=0), r.T @ f
+    scale = max(float(np.mean(np.sum(r ** 2, axis=0))), floor)
+    pf = np.maximum(pf, floor * scale)
+    b = cross / pf[None, :]
+    e = r - f @ b.T
+    pe = np.maximum(np.sum(e ** 2, axis=0), floor * scale)
+    return (b * pf[None, :]) @ b.T + np.diag(pe), K
 
 
-def test_daily_store_matches_direct_computation(baseline_store, synthetic_dir: Path) -> None:
-    store = baseline_store
-    dates, cov = store.load("cov")
-    _, semi = store.load("semicov")
-    assert cov.shape[1:] == (20, 20) and len(dates) == len(store.dates())
-    # recompute day 10 by hand: 15-min grid (26 returns) + overnight, annualised
-    intr = pd.read_parquet(synthetic_dir / "intraday")
-    daily = pd.read_parquet(synthetic_dir / "daily.parquet")
-    d = dates[10]
-    px = intr[intr["timestamp"].dt.normalize() == d].pivot(
-        index="timestamp", columns="asset_id", values="price"
-    )
-    r = np.diff(np.log(px.to_numpy()), axis=0)
-    assert r.shape[0] == 26
-    on = (
-        daily[daily["date"] == d]
-        .set_index("asset_id")["ret_overnight"]
-        .reindex(px.columns)
-        .to_numpy()
-    )
-    expected = 252 * (r.T @ r + np.outer(on, on))
-    np.testing.assert_allclose(cov[10], expected, rtol=1e-4)
-    rn, onn = np.minimum(r, 0), np.minimum(on, 0)
-    np.testing.assert_allclose(
-        semi[10], 252 * (rn.T @ rn + np.outer(onn, onn)), rtol=1e-4, atol=1e-10
-    )
+def _factor_returns(n=26, p=60, k=3, seed=0):
+    rng = np.random.default_rng(seed)
+    return rng.normal(size=(n, k)) @ rng.normal(size=(k, p)) * 2e-3 + rng.normal(size=(n, p)) * 1e-3
 
 
-def test_store_matrices_are_valid_covariances(baseline_store) -> None:
-    _, cov = baseline_store.load("cov")
-    assert np.isfinite(cov).all()
-    np.testing.assert_allclose(cov, np.swapaxes(cov, 1, 2))
-    assert (np.diagonal(cov, axis1=1, axis2=2) > 0).all()
-    corr = cov_to_corr(cov, clip=False)
-    assert np.nanmax(np.abs(corr)) <= 1 + 1e-5
+def test_bmn_matches_the_denoising_pipeline():
+    for seed, p in ((0, 60), (1, 8), (2, 200)):
+        r = _factor_returns(p=p, seed=seed)
+        K = max(1, min(bai_ng_n_factors(r), 10, r.shape[0] - 1, p - 1))
+        sig, K2 = bmn_covariance(r, K)
+        ref, Kref = _reference_bmn(r)
+        assert K2 == Kref
+        np.testing.assert_allclose(sig, ref, rtol=1e-10, atol=1e-16)
 
 
-def test_cli_denoise_writes_run(synthetic_dir: Path, tmp_path: Path) -> None:
-    cfg = {
-        "name": "cli_run",
-        "output_dir": str(tmp_path / "artifacts"),
-        "data": {
-            "intraday": str(synthetic_dir / "intraday"),
-            "daily": str(synthetic_dir / "daily.parquet"),
-            "start": "2001-01-01",
-            "end": "2001-12-31",
-        },
-        "realized": {"estimator": {"name": "bmn_factor", "params": {"n_factors": 2}}},
-    }
-    path = tmp_path / "cli_run.yaml"
-    path.write_text(yaml.safe_dump(cfg))
-    assert main(["denoise", str(path), "--n-jobs", "2"]) == 0
-    run_dir = tmp_path / "artifacts" / "cli_run"
-    assert "n_jobs: 2" in (run_dir / "config.resolved.yaml").read_text()
-    store = DailyMatrixStore(run_dir / "daily")
-    assert store.years() == [2001]
-    _, cov = store.load("cov")
-    # BMN is PSD and the overnight term is PSD (up to float32 storage rounding)
-    eig = np.linalg.eigvalsh(cov.astype(float))
-    assert (eig.min(axis=1) > -1e-6 * eig.max(axis=1)).all()
+def test_bmn_structure_psd_and_factor_count():
+    r = _factor_returns(p=120, k=3, seed=4)
+    assert bai_ng_n_factors(r) == 3                                   # planted factors recovered
+    sig, K = bmn_covariance(r, 3)
+    assert K == 3 and np.allclose(sig, sig.T) and np.linalg.eigvalsh(sig).min() > 0
+    # 26 returns for 120 stocks: r'r has rank <= 26, BMN is full rank (factor part + diagonal)
+    assert np.linalg.matrix_rank(r.T @ r) <= 26 and np.linalg.matrix_rank(sig) == 120
 
 
-@pytest.mark.parametrize(
-    ("name", "fields"),
-    [
-        ("realized_cov", {"n_returns", "granularity_s"}),
-        (
-            "qmle_afx",
-            {"n_returns", "granularity_s", "noise_var", "noise_share", "at_boundary", "psd"},
-        ),
-        ("bmn_factor", {"n_returns", "granularity_s", "n_factors", "k_n"}),
-    ],
-)
-def test_diagnostics_file(synthetic_dir: Path, tmp_path: Path, name: str, fields: set) -> None:
-    cfg = make_config(
-        synthetic_dir,
-        tmp_path,
-        data={"end": "2001-02-28"},
-        realized={"estimator": {"name": name, "params": {}}},
-    )
-    store = compute_daily_matrices(cfg)
-    diag = store.load_diagnostics()
-    assert set(diag.columns) == {"date", "asset_id"} | fields
-    assert len(diag) == len(store.dates()) * len(store.assets)  # synthetic: every asset every day
-    assert diag.set_index(["date", "asset_id"]).index.is_unique
-    assert (diag["granularity_s"] == 900).all() and (diag["n_returns"] == 26).all()
-    meta = json.loads((store.root / "meta.json").read_text())
-    assert meta["estimator"]["name"] == name and "git_rev" in meta
+def test_rcov_reproduces_the_raw_window_exactly():
+    """estimator='rcov' + the raw semicovariance give the same horizon measures as the raw blocks."""
+    b = daily_block(synthetic_month("2024-07", seed=3), "2024-07")
+    dn = denoise_block(b, "rcov")
+    raw = Window.from_blocks([b], b.permnos)
+    from saf.daily_store import MatrixWindow
+    mw = MatrixWindow(b.permnos, dn.dates, dn.cov, semicov_block(b), dn.kept)
+    wts = np.ones(len(raw.dates))
+    for neg in (False, True):
+        np.testing.assert_allclose(mw.correlation(wts, negative=neg), raw.correlation(wts, negative=neg),
+                                   rtol=1e-5, atol=1e-6)
 
 
-def test_stocks_without_usable_data_are_nan(rng) -> None:
-    from corrforecast.realized.compute import _DayJob, _estimate_day
-    from corrforecast.realized.estimators import build_estimator
-    from corrforecast.realized.sampling import DayObservations
+def test_denoise_day_overnight_and_kept_stocks():
+    rng = np.random.default_rng(0)
+    R = np.vstack([rng.normal(size=(1, 5)) * 0.01, _factor_returns(p=5, k=1, seed=1)])
+    kept = np.array([True, True, False, True, True])
+    cov, semi, K = denoise_day(R, kept, "bmn")
+    assert K >= 1 and (cov[2] == 0).all() and (cov[:, 2] == 0).all() and (semi[2] == 0).all()
+    idx = np.flatnonzero(kept)
+    sig, _ = bmn_covariance(R[1:, idx], K)
+    on = R[0, idx]
+    np.testing.assert_allclose(cov[np.ix_(idx, idx)], ANNUALIZATION * (sig + np.outer(on, on)))
+    Rn = np.minimum(R[:, idx], 0)
+    np.testing.assert_allclose(semi[np.ix_(idx, idx)], ANNUALIZATION * Rn.T @ Rn)
 
-    day = pd.Timestamp("2020-01-02")
-    ts = pd.date_range(day + pd.Timedelta("09:30:00"), day + pd.Timedelta("16:00:00"), freq="15min")
-    walk = np.exp(np.cumsum(rng.normal(0, 1e-3, (len(ts), 3)), axis=0))
-    fr = pd.concat(
-        [pd.DataFrame({"asset_id": a, "timestamp": ts, "price": walk[:, a]}) for a in range(3)]
-        + [
-            pd.DataFrame({"asset_id": 3, "timestamp": ts[-1:], "price": [3000.0]}),  # one price
-            pd.DataFrame({"asset_id": 4, "timestamp": ts, "price": 50.0}),  # constant all day
-        ]
-    )
-    obs = DayObservations.from_frame(day, fr, np.arange(5))
-    job = _DayJob(obs, np.array([0.01, -0.02, 0.0, np.nan, np.nan]))
-    rc = build_estimator("realized_cov", {})
-    cov, semi, _ = _estimate_day(rc, None, job, 252.0, True)
-    for m in (cov, semi):
-        assert np.isnan(m[3:]).all() and np.isnan(m[:, 3:]).all()
-        assert np.isfinite(m[:3, :3]).all()
-    assert (np.diag(cov)[:3] > 0).all()
+
+def test_block_roundtrip_and_source_windows(tmp_path):
+    blocks = [daily_block(synthetic_month(m, seed=s), m) for s, m in enumerate(("2024-06", "2024-07"))]
+    daily, dn_dir = tmp_path / "daily", tmp_path / "bmn"
+    daily.mkdir(); dn_dir.mkdir()
+    for b, m in zip(blocks, ("2024-06", "2024-07")):
+        b.save(daily / f"{m}.npz")
+        denoise_block(b, "bmn").save(dn_dir / f"{m}.npz")
+    back = DenoisedBlock.load(dn_dir / "2024-07.npz")
+    np.testing.assert_array_equal(back.cov, denoise_block(blocks[1], "bmn").cov)
+    src = DenoisedSource(dn_dir, daily)
+    perm = np.r_[blocks[0].permnos[::-1], 999]                         # any order, one unknown stock
+    w = src.window(perm, ["2024-06", "2024-07"], end=pd.Timestamp("2024-07-15"), n_days=10)
+    assert len(w.dates) == 10 and w.dates[-1] <= np.datetime64("2024-07-15")
+    assert not w.kept[:, -1].any() and (w.cov[:, -1] == 0).all()
+    j = np.searchsorted(back.permnos, perm[0])
+    d = np.flatnonzero(back.dates == w.dates[-1])[0]
+    assert np.isclose(w.cov[-1, 0, 0], back.cov[d, j, j])
+    assert src.window(perm, ["2023-01"]).dates.size == 0
+
+
+def _chars(permnos, seed=0):
+    from saf.characteristics import RANKED
+    rng = np.random.default_rng(seed)
+    c = pd.DataFrame({"permno": permnos, "sector": np.array([10, 10, 20, 20, 30])[:len(permnos)],
+                      "beta": rng.normal(1, 0.3, len(permnos))})
+    for k in RANKED:
+        c[k] = rng.normal(size=len(permnos))
+    return c
+
+
+def test_rcov_features_equal_the_raw_build(tmp_path):
+    """estimator='rcov': every one of the 25 features equals the raw (return-based) build."""
+    from saf.characteristics import loadings
+    from saf.pairs import EXP, FEATURES, frc_features, realized_features, sector_features
+    months = ("2024-05", "2024-06", "2024-07")
+    blocks = [daily_block(synthetic_month(m, seed=s), m) for s, m in enumerate(months)]
+    daily, dn_dir = tmp_path / "daily", tmp_path / "rcov"
+    daily.mkdir(); dn_dir.mkdir()
+    for b, m in zip(blocks, months):
+        b.save(daily / f"{m}.npz")
+        denoise_block(b, "rcov").save(dn_dir / f"{m}.npz")
+    perm = blocks[-1].permnos
+    chars = _chars(perm)
+    iu = np.triu_indices(len(perm), 1)
+    pairs = pd.DataFrame({"month": pd.Timestamp("2024-07-01"), "permno_i": perm[iu[0]], "permno_j": perm[iu[1]]})
+    got = denoised_features(DenoisedSource(dn_dir, daily), "2024-07", chars, pairs)
+    win = Window.from_blocks(blocks, perm)
+    feats, covs, kept, _ = realized_features(win, pd.Timestamp("2024-07-01"))
+    c = chars.set_index("permno")
+    feats.update(frc_features(covs, kept, loadings(c).to_numpy())[0])
+    feats.update(sector_features({k: feats[k] for k in EXP}, c["sector"].to_numpy()))
+    for name in FEATURES:
+        np.testing.assert_allclose(got[name].to_numpy(), feats[name][iu].astype(np.float32), rtol=2e-4,
+                                   atol=2e-5, err_msg=name)
+    # BMN changes the covariance-based features but not the downside (semicov) ones
+    bmn_dir = tmp_path / "bmn"
+    bmn_dir.mkdir()
+    for b, m in zip(blocks, months):
+        denoise_block(b, "bmn").save(bmn_dir / f"{m}.npz")
+    bmn = denoised_features(DenoisedSource(bmn_dir, daily), "2024-07", chars, pairs)
+    np.testing.assert_allclose(bmn["RCneg_m"], got["RCneg_m"], rtol=1e-5, atol=1e-6)
+    assert not np.allclose(bmn["RC_m"], got["RC_m"])

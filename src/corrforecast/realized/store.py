@@ -101,7 +101,8 @@ class DailyMatrixStore:
             for y in self.years()
             if (start is None or y >= start.year) and (end is None or y <= end.year)
         ]
-        ds_, arrs = [], []
+        ds_: list[pd.DatetimeIndex] = []
+        arrs: list[np.ndarray] = []
         for y in ys:
             d = pd.DatetimeIndex(np.load(self.root / "dates" / f"{y}.npy"))
             a = np.load(self.root / kind / f"{y}.npy", mmap_mode="r")

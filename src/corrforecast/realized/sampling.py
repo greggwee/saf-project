@@ -223,12 +223,13 @@ def synchronized_returns(
     """
     valid = obs.n_obs() >= max(min_obs, 2)
     idx = np.flatnonzero(valid)
+    r: np.ndarray
     if sync == "refresh":
         _, p = refresh_time_prices([obs.times[i] for i in idx], [obs.logp[i] for i in idx])
         r = np.zeros((max(len(p) - 1, 0), obs.n_assets))
         if len(p) > 1:
             r[:, idx] = np.diff(p, axis=0)
     else:
-        r = grid_returns(obs, sampling_interval(obs, sync))
-        r = np.where(valid[None, :], r, 0.0)
+        grid = grid_returns(obs, sampling_interval(obs, sync))
+        r = np.where(valid[None, :], grid, 0.0)
     return r, valid

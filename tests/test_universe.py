@@ -74,3 +74,19 @@ def test_get_monthly_universe_requires_validity_and_membership():
                member_from=["2010-01-01", "2010-01-01", "2016-07-01"],
                member_to=["2020-01-01", "2020-01-01", "2020-01-01"])
     assert get_monthly_universe(seg, "2016-06")["permno"].tolist() == [1]
+
+
+def test_excluded_class_tickers():
+    from saf.universe import drop_excluded, excluded_permno_days, is_excluded
+    seg = _seg(permno=[1, 1, 2], crsp_ticker=["GOOG", "GOOGL", "AAA"], crsp_tradingsymbol=["GOOG", "GOOGL", "AAA"],
+               shareclass=[NAN, "A", NAN], valid_from=["2013-01-01", "2014-04-03", "2013-01-01"],
+               valid_to=["2014-04-02", "2016-12-31", "2016-12-31"], member_from=["2010-01-01"] * 3,
+               member_to=["2020-12-31"] * 3)
+    assert is_excluded(seg).tolist() == [False, True, False]
+    assert get_monthly_universe(seg, "2014-05")["permno"].tolist() == [2]      # GOOGL segment dropped
+    assert get_monthly_universe(seg, "2014-03")["permno"].tolist() == [1, 2]   # GOOG before 2014-04-03 kept
+    days = pd.to_datetime(["2014-04-02", "2014-04-03"])
+    assert excluded_permno_days(seg, days).values.tolist() == [[1, pd.Timestamp("2014-04-03")]]
+    df = pd.DataFrame({"permno": [1, 1, 2], "date": days[[0, 1, 1]]})
+    kept, n = drop_excluded(df, seg)
+    assert n == 1 and kept.values.tolist() == [[1, days[0]], [2, days[1]]]

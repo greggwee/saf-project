@@ -152,5 +152,5 @@ def write_synthetic(out_dir: str | Path, spec: SyntheticSpec = SyntheticSpec()) 
     paths["daily"] = out / "daily.parquet"
     daily: pd.DataFrame = data["daily"]
     daily.to_parquet(paths["daily"], index=False)
-    np.save(out / "true_cov.npy", data["true_cov"])
+    np.save(out / "true_cov.npy", np.asarray(data["true_cov"]))
     return paths

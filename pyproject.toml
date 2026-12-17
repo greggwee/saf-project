@@ -1,39 +1,41 @@
 [build-system]
-requires = ["hatchling>=1.21"]
-build-backend = "hatchling.build"
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
 
 [project]
 name = "saf"
 version = "0.1.0"
-description = "SAF project: S&P 500 point-in-time intraday data (saf) and the corrforecast daily covariance (denoising) pipeline."
-readme = "README.md"
+description = "Shared library for the SAF project: S&P 500 intraday data, features and the corrlib model stage"
 requires-python = ">=3.10"
-dependencies = [
-    "numpy>=1.26",
-    "pandas>=2.2",
-    "pyarrow>=14",
-    "scipy>=1.11",
-    "scikit-learn>=1.4",
-    "pydantic>=2.5",
-    "pyyaml>=6",
-    "statsmodels>=0.14",
-]
+# Kept in line with requirements.txt (exact pins live there; wrds needs pandas <2.3).
+dependencies = ["numpy>=1.26,<2.3", "pandas>=2.2,<2.3", "pyarrow>=15", "pandas_market_calendars>=4.4",
+                "tabulate", "matplotlib>=3.8,<4",
+                # corrforecast, the daily covariance (denoising) pipeline in src/
+                "scipy>=1.13", "scikit-learn>=1.5", "pydantic>=2.5", "pyyaml>=6", "statsmodels>=0.14"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "pytest-cov>=4", "ruff>=0.4", "mypy>=1.8", "types-PyYAML"]
+evaluation = ["scipy>=1.13", "statsmodels>=0.14"]
+reports = ["reportlab==4.4.9", "pypdf>=5,<8"]
+# saf.risk, the simulated-alpha book and its risk model (scipy is also in requirements-model.txt)
+risk = ["scipy>=1.13"]
+# saf.corrlib, the model stage (exact pins in requirements-model.txt)
+model = ["scipy>=1.13", "scikit-learn>=1.5", "hmmlearn>=0.3.3", "lightgbm>=4.5", "statsmodels>=0.14"]
 
 [project.scripts]
+saf-evaluate = "saf.evaluation.cli:main"
 corrforecast = "corrforecast.pipeline.cli:main"
 
-[tool.hatch.build.targets.wheel]
-packages = ["saf", "src/corrforecast"]
+[tool.setuptools.packages.find]
+where = [".", "src"]
+include = ["saf*", "corrforecast*"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]
-addopts = "-ra"
-markers = ["slow: end-to-end tests that take more than a few seconds"]
+markers = ["slow: tests that take more than a few seconds"]
 
+# Lint and types cover src/corrforecast (see .github/workflows/ci.yml)
 [tool.ruff]
 line-length = 100
 target-version = "py310"
