@@ -5,7 +5,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from saf.report import latex_escape, latex_table, oos_table, subperiod_table
+from saf.report import (coverage_macros, diagnostic_macros, latex_escape, latex_table, oos_table, subperiod_compact,
+                        subperiod_table)
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -35,6 +36,38 @@ def test_oos_tables():
     assert full.loc[0, "R2_EW_pct"] == 1.23
     sub = subperiod_table(toy_oos())
     assert len(sub) == 1 and sub.loc[0, "period"] == "2016-2020" and np.isnan(sub.loc[0, "R2_VW_pct"])
+
+
+def toy_monthly():
+    # Origin month-ends 2014-12 .. 2015-11, so the target months are the twelve months of 2015.
+    return pd.DataFrame({"t": pd.date_range("2014-12-31", periods=12, freq="ME"), "HAR": np.full(12, 10.0),
+                         "corrlib": np.r_[np.full(6, 12.0), np.full(6, 5.0)]})
+
+
+def test_subperiod_compact_labels_the_years_covered():
+    oos = pd.DataFrame({"model": ["corrlib"] * 3, "period": ["full", "2012-2015", "2016-2020"],
+                        "R2_EW": [0.1, 0.02, 0.3]})
+    table, columns = subperiod_compact(oos, toy_monthly())
+    assert columns == [("2012-2015", "2015")]
+    assert table.loc[0, "2012-2015"] == 2.0
+
+
+def test_diagnostic_macros_split_by_regime_windows():
+    sel = pd.DataFrame({"test": ["2015-01..2015-06", "2015-07..2015-12"], "K": [2, 1]})
+    out = diagnostic_macros(toy_monthly(), sel, top=3)
+    assert out["regwin:n"] == "1" and out["regwin:months"] == "6"
+    assert out["r2ew:corrlib:regwin"] == "-20.00" and out["r2ew:corrlib:otherwin"] == "50.00"
+    assert out["wins:corrlib"] == "50"
+    assert out["topshare:corrlib"] == "83"          # 15 of the net gain of 18
+
+
+def test_coverage_macros_use_test_origin_months_only():
+    months = [str(p) for p in pd.period_range("2014-11", periods=13, freq="M")]
+    log = pd.DataFrame({"month": months, "n_members": 5, "n_pairs": 10})
+    log.loc[0, "n_pairs"] = 0                        # 2014-11 is not a test origin month
+    log.loc[1, "n_pairs"] = 7                        # 2014-12: 3 of 10 pairs missing
+    out = coverage_macros(log, toy_monthly())
+    assert out == {"cover:dropped": "2.50", "cover:worst": "30.0"}
 
 
 def test_make_tables_script(tmp_path):

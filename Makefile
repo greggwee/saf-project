@@ -5,6 +5,8 @@ HMM_INPUTS ?= A
 RESULTS ?= results/corrlib_15min
 # An earlier run with Leg 1, cited in the tables' notes when $(RESULTS) has none.
 LEG1_RESULTS ?=
+# build_log.csv of the run's feature build, for the paper's pair-coverage numbers.
+BUILD_LOG ?=
 # Risk-management section: the headline run (eigenvalue-floored forecasts) and the same run as delivered.
 RISK_RUN ?= results/risk/full_pit_leg2_floor0.1_2015_2026_s0
 RISK_RAW_RUN ?= results/risk/full_pit_leg2_2015_2026_s0
@@ -62,13 +64,13 @@ risk-paper:  ## risk-management section: tables and figures from $(RISK_RUN), th
 	latexmk -pdf -cd -interaction=nonstopmode paper/risk.tex
 
 tables:  ## paper/tables/*.tex from $(RESULTS)/
-	$(PY) analysis/make_tables.py --results $(RESULTS) $(if $(LEG1_RESULTS),--leg1-results $(LEG1_RESULTS))
+	$(PY) analysis/make_tables.py --results $(RESULTS) $(if $(LEG1_RESULTS),--leg1-results $(LEG1_RESULTS)) $(if $(BUILD_LOG),--build-log $(BUILD_LOG))
 
 figures:  ## paper/figures/*.pdf from $(RESULTS)/
 	$(PY) analysis/make_figures.py --results $(RESULTS)
 
-paper: tables figures  ## whitepaper PDF (paper/main.pdf)
-	latexmk -pdf -cd -interaction=nonstopmode paper/main.tex
+paper: tables figures  ## whitepaper PDF (paper/final.pdf)
+	latexmk -pdf -cd -interaction=nonstopmode paper/final.tex
 
 slides: tables figures  ## presentation PDF (slides/slides.pdf)
 	latexmk -pdf -cd -interaction=nonstopmode slides/slides.tex
@@ -76,4 +78,4 @@ slides: tables figures  ## presentation PDF (slides/slides.pdf)
 all: tables figures paper slides  ## tables, paper and slides
 
 clean:  ## LaTeX build files
-	latexmk -C -cd paper/main.tex slides/slides.tex
+	latexmk -C -cd paper/final.tex slides/slides.tex

@@ -1,6 +1,7 @@
 """Write the paper / slides tables from the model results (run_corrlib.py evaluate).
 
-Input: results/corrlib_15min/{oos,selection,ablation,hyperparameters,regimes}.csv.
+Input: results/corrlib_15min/{oos,selection,ablation,hyperparameters,regimes,monthly_loss,
+coefficient_stability,breakdown,trees}.csv.
 Output: paper/tables/*.tex (slides reuse them). Each table is a ``tabular`` followed by notes that
 define every column and row (saf.report), so it reads on its own; the paper adds the caption.
 
@@ -10,6 +11,8 @@ define every column and row (saf.report), so it reads on its own; the paper adds
 
 --leg1-results: an earlier run that searched both legs. When the main run has no Leg 1 (the `leg2`
 space), the OOS tables' notes say why Leg 1 was left out with that run's numbers (saf.report.leg1_note).
+--build-log: the feature build's log; adds the share of member pairs the build left out (the paper's
+coverage limitation).
 """
 import argparse
 import sys
@@ -24,13 +27,14 @@ import pandas as pd  # noqa: E402
 from saf.report import (ABLATION_NOTES, ABLATION_SHORT_LABELS, ABLATION_SHORT_NOTES, HYPERPARAMETER_NOTES, OOS_NOTES, SELECTION_NOTES,  # noqa: E402
                         fmt_p, leg1_comparison, leg1_note, number_macros, oos_short_notes,
                         SUBPERIOD_NOTES, LW_NOTES, TREE_NOTES, ablation_table, hyperparameter_table, latex_table,
-                        lw_table, model_notes, oos_table, selection_table, subperiod_table, tree_table)
+                        lw_table, model_notes, oos_table, selection_table, subperiod_table, tree_table,
+                        coverage_macros, diagnostic_macros, macro_lines, subperiod_compact)
 
 SOURCE = "analysis/make_tables.py"
 R2 = r"$R^2_{\mathrm{rel}}$"
 
 
-def write(path, df, columns, notes, align=None):
+def write(path, df, columns, notes=None, align=None):
     path.write_text(latex_table(df, columns, SOURCE, notes=notes, escape_headers=False, align=align))
 
 
@@ -39,6 +43,7 @@ def main():
     a.add_argument("--results", default=str(ROOT / "results" / "corrlib_15min"))
     a.add_argument("--out", default=str(ROOT / "paper" / "tables"))
     a.add_argument("--leg1-results", help="earlier run with Leg 1 (oos.csv, selection.csv), cited in the notes")
+    a.add_argument("--build-log", help="build_log.csv of the run's feature build: size of the dropped-pair gap")
     args = a.parse_args()
     res, out = Path(args.results), Path(args.out)
     if not (res / "oos.csv").exists():
@@ -72,6 +77,10 @@ def main():
           [("label", "Model", None), ("period", "Period", None), ("R2_EW_pct", f"{R2} EW (\\%)", "{:.2f}"),
            ("R2_VW_pct", f"{R2} VW (\\%)", "{:.2f}")],
           [model_notes(sub["model"])] + SUBPERIOD_NOTES)
+    if (res / "monthly_loss.csv").exists():
+        compact, periods = subperiod_compact(oos, pd.read_csv(res / "monthly_loss.csv"))
+        write(out / "subperiods_compact.tex", compact,
+              [("label", "Model", None)] + [(c, h, "{:.2f}") for c, h in periods], notes=None)
     if (res / "selection.csv").exists():
         sel = selection_table(pd.read_csv(res / "selection.csv"))
         write(out / "selection.tex", sel,
@@ -113,7 +122,18 @@ def main():
               LW_NOTES)
     csv = {n: pd.read_csv(res / f"{n}.csv") if (res / f"{n}.csv").exists() else None
            for n in ("selection", "ablation")}
-    (out / "numbers.tex").write_text(number_macros(oos, csv["selection"], csv["ablation"], leg1=leg1))
+    numbers = number_macros(oos, csv["selection"], csv["ablation"], leg1=leg1)
+    extra = {n: pd.read_csv(res / f"{n}.csv") if (res / f"{n}.csv").exists() else None
+             for n in ("monthly_loss", "regimes", "coefficient_stability", "breakdown", "trees")}
+    if extra["monthly_loss"] is not None and csv["selection"] is not None:
+        numbers += macro_lines(diagnostic_macros(extra["monthly_loss"], csv["selection"], extra["regimes"],
+                                                 extra["coefficient_stability"], extra["breakdown"],
+                                                 extra["trees"]))
+    if args.build_log:
+        if extra["monthly_loss"] is None:
+            sys.exit(f"--build-log needs {res / 'monthly_loss.csv'}")
+        numbers += macro_lines(coverage_macros(pd.read_csv(args.build_log), extra["monthly_loss"]))
+    (out / "numbers.tex").write_text(numbers)
     print(f"tables written to {out}")
 
 
